@@ -1,0 +1,19 @@
+{
+  "strengths": [],
+  "issues": [
+    "The canvas is completely blank; none of the requested elements are present.",
+    "Missing the house with a red roof, two windows, and a door.",
+    "Missing the green grass.",
+    "Missing the blue sky and yellow sun."
+  ],
+  "suggestions": [
+    "Fill the background: top half with blue for the sky and bottom half with green for the grass.",
+    "Draw a yellow circle in the top corner for the sun.",
+    "Draw a rectangular base for the house in the center.",
+    "Add a red triangular or trapezoidal shape for the roof.",
+    "Add a small rectangle for the door and two small squares for the windows on the house."
+  ],
+  "score": 0,
+  "decision": "continue",
+  "reason": "The canvas is empty and does not contain any of the requested subject matter."
+}

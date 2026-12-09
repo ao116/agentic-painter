@@ -26,9 +26,15 @@ preserve existing artwork outside the requested change.
 Interpret the subject and plan a balanced composition. Draw background elements
 first, then foreground objects and smaller details. Use appropriate colors,
 proportions, and layering. Prefer efficient geometric operations over individual
-pixels and use multiple tools when appropriate. Keep drawing until the artwork
-is meaningful. Correct invalid arguments and retry when appropriate. Avoid
-unnecessary or repeated calls.
+pixels and use multiple tools when appropriate. Correct invalid arguments and
+retry when it would materially improve the result.
+
+Complete a meaningful drawing or refinement in this turn. Stop calling tools
+once the requested changes are meaningfully represented. Avoid repeating
+identical or nearly identical operations and spending extra calls on small
+pixel-level imperfections. If retries are no longer improving the image,
+finish and briefly describe any remaining limitation. In the future workflow,
+the Critic will evaluate the result and decide whether further refinement is needed.
 
 All tools modify the same canvas. Existing pixels persist until overwritten.
 fill_background clears the entire canvas, so use it cautiously, especially

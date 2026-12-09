@@ -40,6 +40,20 @@ class Canvas:
         self._image = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), "#FFFFFF")
         self._draw = ImageDraw.Draw(self._image)
 
+    @classmethod
+    def from_png(cls, path: str | Path) -> "Canvas":
+        """Load a 200 × 200 RGB PNG into an independent canvas."""
+        with Image.open(path) as image:
+            if (
+                image.format != "PNG"
+                or image.mode != "RGB"
+                or image.size != (CANVAS_WIDTH, CANVAS_HEIGHT)
+            ):
+                raise ValueError(f"Expected a {CANVAS_WIDTH} × {CANVAS_HEIGHT} RGB PNG.")
+            canvas = cls()
+            canvas._image.paste(image)
+        return canvas
+
     def draw_line(
         self, x1: int, y1: int, x2: int, y2: int, color: str, width: int = 1
     ) -> None:

@@ -1,10 +1,10 @@
 # Agentic Painter
 
-Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, a persistent digital canvas, and a standalone Painter agent with visual canvas access.
+Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, a persistent digital canvas, and standalone Painter and Critic agents with visual canvas access.
 
 ## Planned architecture
 
-The standalone Painter uses drawing tools to modify a 200 × 200 pixel canvas. The Critic will inspect the rendered image and give actionable feedback. ADK will coordinate the two agents until the Critic decides to stop or the system reaches 30 rounds. Both agents will use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
+The standalone Painter uses drawing tools to modify a 200 × 200 pixel canvas. The standalone Critic inspects the rendered image and gives actionable feedback. ADK will coordinate the two agents until the Critic decides to stop or the system reaches 30 rounds. Both agents use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
 
 ## Setup
 
@@ -92,7 +92,7 @@ python -m pytest -q
 
 The demo starts with a fresh canvas and prompts the Painter to draw a house by default. ADK manages all drawing calls. The demo prints the final answer and tool outcomes, then saves a non-blank drawing to `outputs/painter_demo/painter.png` by default. ADK allows at most 24 model calls per invocation. Exceeding the limit exits with an error and does not save a completed drawing.
 
-Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. The Critic and multi-agent workflow remain planned.
+Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. The multi-agent workflow remains planned.
 
 ## Multimodal canvas access
 
@@ -100,7 +100,7 @@ The Painter uses the rendered canvas to locate objects, inspect the result of dr
 
 ADK invokes `LlmAgent.before_model_callback` with `CallbackContext` and `LlmRequest` before each model call. The callback in `src/vision.py` exports the current PNG and appends a labeled `google.genai.types.Content` message with role `user` and a `Part.from_bytes(..., mime_type="image/png")` attachment. Returning `None` lets ADK continue the model call. LiteLLM receives the attachment as an OpenAI-compatible `image_url` content block with a PNG data URI. The snapshot follows the complete assistant-call and tool-response sequence.
 
-The callback assigns a new request-local content list. Existing messages and parts stay intact, and session events do not store the snapshot. If the callback runs twice on one request, it replaces its own snapshot and leaves other attachments intact. A future Critic can use the same callback factory with a supplied canvas.
+The callback assigns a new request-local content list. Existing messages and parts stay intact, and session events do not store the snapshot. If the callback runs twice on one request, it replaces its own snapshot and leaves other attachments intact. The standalone Critic uses the same callback factory with a supplied canvas.
 
 With local Lehmus credentials and the university network or VPN, run:
 
@@ -121,3 +121,29 @@ Lehmus accepted both the inline image and the surrounding tool history. In the f
 The first guided edit reached the 24-model-call limit without a final reply. It turned 2,401 of 2,500 blue pixels green, leaving a one-pixel strip on the right and bottom edges. All 2,025 red pixels and 35,475 white pixels were preserved. Exact recoloring from the image alone remains sensitive to the Painter's coordinate estimates.
 
 The repeat run recognized the fixture in 3.1 seconds with zero drawing calls. Its guided edit took 130.6 seconds and again reached the 24-model-call limit without a final reply. ADK executed 53 successful drawing calls, with zero failed or unconfirmed calls. A model call can request multiple tools. The repeat produced the same pixel counts as the first attempt.
+
+## Standalone Critic
+
+The Generator–Critic pattern separates creating artwork from evaluating it. The Painter uses drawing tools to create or refine a canvas. The Critic sees the same kind of inline PNG and compares it with the original subject. It has no drawing tools, so evaluating artwork does not change it. Iterative orchestration, feedback transfer, and Critic-controlled loop termination are planned.
+
+The Critic assesses subject adherence, composition and placement, colors and contrast, missing details, and visual coherence. It suggests a small number of geometric edits and explains whether further refinement would be worthwhile. Its 0–10 score is subjective and does not determine the decision.
+
+`CriticFeedback` declares strengths, issues, and suggestions as arrays of nonblank strings, a strict integer score from 0 to 10, a `continue` or `stop` decision, and a nonblank reason. Continue requires at least one suggestion. ADK's `LlmAgent.output_schema` passes the schema to LiteLLM, which sends OpenAI-compatible `response_format.type=json_schema` to Lehmus. All three live runs accepted this format with inline images. The demo validates the returned JSON with Pydantic, including the continue rule, and reports malformed feedback as an error.
+
+```sh
+python -m scripts.demo_critic
+python -m scripts.demo_painter_vision --output-dir outputs/painter_vision_step6
+python -m pytest -q
+```
+
+The Critic demo uses a fresh session per canvas and saves input PNGs and validated feedback JSON in `outputs/critic_demo/`. Each live canvas was byte-identical before and after the evaluation. The original Painter PNG and the Critic copy also matched pixel for pixel.
+
+| Canvas | Score | Decision | Time | Feedback |
+| --- | ---: | --- | ---: | --- |
+| Blank | 0 | Continue | 10.9 s | Correctly identified the blank canvas and proposed geometric steps for all missing elements. |
+| Incomplete | 5 | Continue | 9.1 s | Recognized the existing palette and composition. Suggested a centered door, two symmetric windows, and a yellow sun. |
+| Painter-generated | 9 | Stop | 6.6 s | Confirmed all required elements and judged a suggested path to be a stylistic addition. |
+
+The offline suite passed 60 tests. It checks native schema and PNG transmission at the LiteLLM boundary, feedback validation and malformed output handling, canvas isolation, and PNG loading.
+
+With revised Painter completion instructions, one guided edit used 5 model responses and 6 successful tool calls in 16.7 seconds, compared with Step 5's 24-call limit exit and 53 successful tool calls in 130.6 seconds. The Step 6 edit produced a final reply and recolored all 2,500 target pixels. It also recolored a 50-pixel white strip immediately above the square, despite the reply claiming the background remained unchanged. The red circle was preserved. The exact-edit check still failed, and these two runs do not establish a general performance trend.
