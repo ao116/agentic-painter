@@ -1,10 +1,10 @@
 # Agentic Painter
 
-Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, and a persistent digital canvas.
+Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, a persistent digital canvas, and a standalone Painter agent.
 
 ## Planned architecture
 
-The Painter will use drawing tools to modify a 200 × 200 pixel canvas. The Critic will inspect the rendered image and give actionable feedback. ADK will coordinate the two agents until the Critic decides to stop or the system reaches 30 rounds. Both agents will use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
+The standalone Painter uses drawing tools to modify a 200 × 200 pixel canvas. The Critic will inspect the rendered image and give actionable feedback. ADK will coordinate the two agents until the Critic decides to stop or the system reaches 30 rounds. Both agents will use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
 
 ## Setup
 
@@ -75,3 +75,21 @@ python -m pytest
 ```
 
 The demonstration saves `outputs/canvas_demo/demo.png`. Both commands work offline without API credentials.
+
+## Standalone Painter
+
+The Painter is an ADK `LlmAgent` that interprets a subject and chooses geometric operations to draw it. Its instructions cover the canvas coordinate system, efficient layering from background to foreground, and a final summary based on the drawing operations it performed.
+
+`Canvas` owns the pixels and validates input. `create_drawing_tools(canvas)` binds five typed Python functions to that instance, and ADK registers them as function tools. The polygon schema exposes a nested array of integers for `[x, y]` pairs. Each operation returns structured feedback, either `{"success": true}` or `{"success": false, "error": "..."}`, so the Painter can correct invalid arguments and retry. A failed validation leaves the canvas unchanged.
+
+From the project root, with the virtual environment activated, a configured Lehmus key, and university network or VPN access, run:
+
+```sh
+python -m scripts.demo_painter
+python -m scripts.demo_painter --subject "Draw a sailboat at sunset." --output outputs/painter_demo/sailboat.png
+python -m pytest -q
+```
+
+The demo starts with a fresh canvas and prompts the Painter to draw a house by default. ADK manages all drawing calls. The demo prints the final answer and tool outcomes, then saves a non-blank drawing to `outputs/painter_demo/painter.png` by default. ADK allows at most 24 model calls per invocation. Exceeding the limit exits with an error and does not save a completed drawing.
+
+Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. Visual input for the Painter, the Critic, and multi-agent orchestration are planned for later steps.

@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 
 from google.adk.agents import LlmAgent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+from google.adk.agents.run_config import RunConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -19,20 +21,22 @@ class AgentExecutionError(RuntimeError):
     """ADK reported an unsuccessful invocation."""
 
 
-async def run_agent(agent: LlmAgent, message: types.Content) -> AgentResult:
+async def run_agent(
+    agent: LlmAgent, message: types.Content, *, run_config: RunConfig | None = None
+) -> AgentResult:
     sessions = InMemorySessionService()
     app_name = "agentic_painter"
     user_id = "smoke_test"
     session = await sessions.create_session(app_name=app_name, user_id=user_id)
     result = AgentResult()
-    failed = False
+    error_code = None
 
     async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
         async for event in runner.run_async(
-            user_id=user_id, session_id=session.id, new_message=message
+            user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
         ):
             if event.error_code:
-                failed = True
+                error_code = event.error_code
                 continue
             result.calls.extend(event.get_function_calls())
             result.responses.extend(event.get_function_responses())
@@ -45,6 +49,8 @@ async def run_agent(agent: LlmAgent, message: types.Content) -> AgentResult:
                 if text:
                     result.text = text
 
-    if failed:
+    if error_code == LlmCallsLimitExceededError.__name__:
+        raise LlmCallsLimitExceededError("ADK model-call limit exceeded.")
+    if error_code:
         raise AgentExecutionError("ADK reported a model response error.")
     return result
