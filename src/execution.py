@@ -1,0 +1,50 @@
+"""Run an ADK agent once in an independent in-memory session."""
+
+from dataclasses import dataclass, field
+
+from google.adk.agents import LlmAgent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+
+@dataclass
+class AgentResult:
+    text: str = ""
+    calls: list[types.FunctionCall] = field(default_factory=list)
+    responses: list[types.FunctionResponse] = field(default_factory=list)
+
+
+class AgentExecutionError(RuntimeError):
+    """ADK reported an unsuccessful invocation."""
+
+
+async def run_agent(agent: LlmAgent, message: types.Content) -> AgentResult:
+    sessions = InMemorySessionService()
+    app_name = "agentic_painter"
+    user_id = "smoke_test"
+    session = await sessions.create_session(app_name=app_name, user_id=user_id)
+    result = AgentResult()
+    failed = False
+
+    async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
+        async for event in runner.run_async(
+            user_id=user_id, session_id=session.id, new_message=message
+        ):
+            if event.error_code:
+                failed = True
+                continue
+            result.calls.extend(event.get_function_calls())
+            result.responses.extend(event.get_function_responses())
+            if event.is_final_response() and event.content:
+                text = "\n".join(
+                    part.text
+                    for part in event.content.parts or []
+                    if part.text and not part.thought
+                ).strip()
+                if text:
+                    result.text = text
+
+    if failed:
+        raise AgentExecutionError("ADK reported a model response error.")
+    return result
