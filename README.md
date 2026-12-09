@@ -1,6 +1,6 @@
 # Agentic Painter
 
-Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, and capability smoke tests.
+Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, and a persistent digital canvas.
 
 ## Planned architecture
 
@@ -43,4 +43,35 @@ Each check creates a fresh ADK `LlmAgent` and in-memory session. The ADK `Runner
 - **Tool** checks for the ADK function call, its arguments, the matching tool response containing `391`, and the final agent reply.
 - **Vision** saves a fixture at `outputs/smoke_tests/sample.png` and sends the saved PNG bytes in an inline image part. The check looks for both shapes with their matching colors and positions. If the check flags equivalent wording, compare the printed response with the PNG.
 
-The offline suite verifies the factory settings, a mocked two-turn tool exchange through ADK, and exact PNG byte forwarding to LiteLLM. Live text generation, tool calling, and vision are unverified because no Lehmus credential was available in the development workspace.
+The offline suite verifies the factory settings, a mocked two-turn tool exchange through ADK, and exact PNG byte forwarding to LiteLLM.
+
+### Recorded live results
+
+The live Lehmus smoke tests passed through ADK and LiteLLM.
+
+- **Text** returned “Helsinki”.
+- **Tool** returned “17 multiplied by 23 is 391.” ADK recorded `multiply(a=17, b=23) -> 391`.
+- **Vision** returned “The image contains two shapes: a red circle located in the upper left area and a blue square located in the lower right area.”
+
+## Digital canvas
+
+`src.canvas.Canvas` starts with a white 200 × 200 RGB image. Coordinates start at `(0, 0)` in the upper-left corner and end at `(199, 199)` in the lower-right corner. All operations accept colors in `#RRGGBB` format. Invalid arguments raise `ValueError` before any pixels change.
+
+| Operation | Effect |
+| --- | --- |
+| `draw_line(x1, y1, x2, y2, color, width=1)` | Draws a line with a width from 1 to 200 pixels. |
+| `draw_rectangle(x1, y1, x2, y2, color)` | Fills a rectangle within the bounding box. |
+| `draw_ellipse(x1, y1, x2, y2, color)` | Fills an ellipse within the bounding box. |
+| `draw_polygon(points, color)` | Fills a polygon from a list of at least three `[x, y]` vertices. |
+| `fill_background(color)` | Overwrites all pixels. Typically used to initialize a scene. |
+
+A geometric operation can paint many pixels per call, reducing tool calls and argument size compared with setting pixels one at a time. Each canvas owns one image throughout its lifetime. In future Painter–Critic rounds, that persistence will let the Painter revise the same artwork after receiving feedback. Use `save_png(path)` for a file snapshot or `to_png_bytes()` for an in-memory PNG.
+
+Run the deterministic demonstration and the offline tests from the project root:
+
+```sh
+python -m scripts.demo_canvas
+python -m pytest
+```
+
+The demonstration saves `outputs/canvas_demo/demo.png`. Both commands work offline without API credentials.

@@ -6,6 +6,9 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+CANVAS_WIDTH = 200
+CANVAS_HEIGHT = 200
+
 PROJECT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -14,8 +17,8 @@ class Config:
     api_key: str = field(repr=False)
     api_base: str
     model_id: str
-    canvas_width: int = 200
-    canvas_height: int = 200
+    canvas_width: int = CANVAS_WIDTH
+    canvas_height: int = CANVAS_HEIGHT
     max_rounds: int = 30
 
 
