@@ -14,7 +14,6 @@ from PIL import Image
 
 from src.canvas import Canvas
 from src.critic import CriticFeedback
-from src.execution import AgentExecutionError, AgentModelCallLimitExceeded
 from src.workflow import CRITIC_FEEDBACK, PAINTER_SUMMARY, SUBJECT, create_workflow, run_workflow
 
 SUBJECT_TEXT = "Draw a red square and a yellow sun."
@@ -153,14 +152,115 @@ def test_two_rounds_use_state_feedback_and_persist_canvas() -> None:
 def test_rejects_malformed_feedback_before_next_painter_turn() -> None:
     transport = AsyncMock(side_effect=[reply("Painter summary."), reply('{"score": 999}')])
     with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
-        with pytest.raises(AgentExecutionError, match="malformed structured Critic feedback"):
-            asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT))
+        result = asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT))
+    assert result.termination_reason == "error"
+    assert "malformed structured Critic feedback" in result.error
+    assert result.latest_feedback is None
+    assert result.partial_round
     assert transport.await_count == 2
 
 
 def test_model_call_limit_counts_across_agents_and_iterations() -> None:
-    transport = AsyncMock(side_effect=[reply("Painter summary."), reply(feedback("stop").model_dump_json())])
+    transport = AsyncMock(side_effect=[
+        reply("Painter summary."), reply(feedback("continue").model_dump_json()),
+        reply("Painter refinement."),
+    ])
     with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
-        with pytest.raises(AgentModelCallLimitExceeded):
-            asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT, max_model_calls=2))
-    assert transport.await_count == 2
+        result = asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT, max_model_calls=3))
+    assert transport.await_count == 3
+    assert result.termination_reason == "model_call_limit"
+    assert result.completed_rounds == 1
+    assert result.completed_painter_turns == 2
+    assert result.completed_critic_turns == 1
+    assert result.partial_round
+    assert result.error and "budget of 3" in result.error
+    assert result.latest_feedback == feedback("continue")
+
+
+@pytest.mark.parametrize(("rounds", "decisions", "scores", "reason"), [
+    (30, ["stop"], [4], "critic_stop"),
+    (30, ["continue", "continue", "stop"], [10, 9, 3], "critic_stop"),
+    (3, ["continue"] * 3, [8, 8, 8], "max_rounds"),
+    (30, ["continue"] * 30, [8] * 30, "max_rounds"),
+    (1, ["stop"], [6], "critic_stop"),
+])
+def test_native_termination_follows_decision_and_round_cap(
+    rounds: int, decisions: list[str], scores: list[int], reason: str
+) -> None:
+    critiques = [
+        feedback(decision).model_copy(update={"score": score})
+        for decision, score in zip(decisions, scores, strict=True)
+    ]
+    replies = [
+        response for critique in critiques
+        for response in (reply("Painter summary."), reply(critique.model_dump_json()))
+    ]
+    transport = AsyncMock(side_effect=replies)
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        result = asyncio.run(run_workflow(workflow_for(Canvas(), rounds), SUBJECT_TEXT))
+
+    assert result.succeeded and result.error is None
+    assert result.termination_reason == reason
+    assert result.max_rounds == rounds
+    assert result.max_model_calls == rounds * 25
+    assert result.completed_rounds == len(decisions)
+    assert result.completed_painter_turns == result.completed_critic_turns == len(decisions)
+    assert result.started_turns == ["Painter", "Critic"] * len(decisions)
+    assert not result.partial_round
+    assert transport.await_count == 2 * len(decisions)
+    assert result.latest_feedback == critiques[-1]
+    assert result.state[CRITIC_FEEDBACK] == critiques[-1].model_dump()
+    assert [event.author for event in result.events if event.actions.escalate] == (
+        ["Critic"] if reason == "critic_stop" else []
+    )
+    for index, previous in enumerate(critiques[:-1], start=1):
+        next_painter = transport.await_args_list[2 * index].kwargs["messages"][0]["content"]
+        assert previous.model_dump_json() in next_painter
+
+
+@pytest.mark.parametrize(("bad_reply", "message"), [
+    ('{"score": 999}', "malformed structured Critic feedback"),
+    ("", "without fresh structured feedback"),
+])
+def test_missing_or_malformed_feedback_preserves_only_last_completed_round(
+    bad_reply: str, message: str
+) -> None:
+    previous = feedback("continue")
+    transport = AsyncMock(side_effect=[
+        reply("Initial Painter summary."), reply(previous.model_dump_json()),
+        reply("Refinement summary."), reply(bad_reply),
+    ])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        result = asyncio.run(run_workflow(workflow_for(Canvas(), 5), SUBJECT_TEXT))
+    assert result.termination_reason == "error"
+    assert message in result.error
+    assert result.completed_rounds == result.completed_critic_turns == 1
+    assert result.completed_painter_turns == 2
+    assert result.partial_round
+    assert result.latest_feedback == previous
+    assert result.state[CRITIC_FEEDBACK] == previous.model_dump()
+    assert all(not event.actions.escalate for event in result.events)
+    assert transport.await_count == 4
+
+
+def test_independent_invocations_isolate_feedback_termination_and_canvas() -> None:
+    first, second = Canvas(), Canvas()
+    transport = AsyncMock(side_effect=[
+        draw("fill_background", {"color": "#FF0000"}, "first-fill"),
+        reply("Filled the background."), reply(feedback("stop").model_dump_json()),
+        reply("Left the canvas white."), reply(feedback("continue").model_dump_json()),
+    ])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        assert create_workflow(
+            first, painter_model=LiteLlm(model="openai/mock-painter"),
+            critic_model=LiteLlm(model="openai/mock-critic"),
+        ).max_iterations == 30
+        first_run = asyncio.run(run_workflow(workflow_for(first, 30), SUBJECT_TEXT))
+        second_run = asyncio.run(run_workflow(workflow_for(second, 1), SUBJECT_TEXT))
+    assert first_run.termination_reason == "critic_stop"
+    assert second_run.termination_reason == "max_rounds"
+    assert first_run.state[CRITIC_FEEDBACK]["decision"] == "stop"
+    assert second_run.state[CRITIC_FEEDBACK]["decision"] == "continue"
+    assert "no previous Critic feedback" in transport.await_args_list[3].kwargs["messages"][0]["content"]
+    assert snapshot(transport.await_args_list[3].kwargs["messages"]) == second.to_png_bytes()
+    assert second.to_png_bytes() == Canvas().to_png_bytes() != first.to_png_bytes()

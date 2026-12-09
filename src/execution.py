@@ -39,6 +39,7 @@ async def run_agent(
     *,
     run_config: RunConfig | None = None,
     initial_state: dict[str, Any] | None = None,
+    result: AgentResult | None = None,
 ) -> AgentResult:
     sessions = InMemorySessionService()
     app_name = "agentic_painter"
@@ -46,34 +47,35 @@ async def run_agent(
     session = await sessions.create_session(
         app_name=app_name, user_id=user_id, state=initial_state
     )
-    result = AgentResult()
+    result = result if result is not None else AgentResult()
     error_code = None
 
     try:
         async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
-            async for event in runner.run_async(
-                user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
-            ):
-                result.events.append(event)
-                if event.error_code:
-                    error_code = event.error_code
-                    continue
-                result.calls.extend(event.get_function_calls())
-                result.responses.extend(event.get_function_responses())
-                if event.is_final_response() and event.content:
-                    text = "\n".join(
-                        part.text
-                        for part in event.content.parts or []
-                        if part.text and not part.thought
-                    ).strip()
-                    if text:
-                        result.text = text
-            stored = await sessions.get_session(
-                app_name=app_name, user_id=user_id, session_id=session.id
-            )
-            if stored is None:
-                raise AgentExecutionError("ADK did not return the completed session.")
-            result.state = stored.state
+            try:
+                async for event in runner.run_async(
+                    user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
+                ):
+                    result.events.append(event)
+                    if event.error_code:
+                        error_code = event.error_code
+                        continue
+                    result.calls.extend(event.get_function_calls())
+                    result.responses.extend(event.get_function_responses())
+                    if event.is_final_response() and event.content:
+                        text = "\n".join(
+                            part.text
+                            for part in event.content.parts or []
+                            if part.text and not part.thought
+                        ).strip()
+                        if text:
+                            result.text = text
+            finally:
+                stored = await sessions.get_session(
+                    app_name=app_name, user_id=user_id, session_id=session.id
+                )
+                if stored is not None:
+                    result.state = stored.state
 
     except LlmCallsLimitExceededError:
         raise AgentModelCallLimitExceeded(result) from None

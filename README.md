@@ -4,7 +4,7 @@ Agentic Painter is a university coursework project using Google's Agent Developm
 
 ## Architecture
 
-The standalone Painter uses drawing tools to modify a 200 × 200 pixel canvas. The standalone Critic inspects the rendered image and gives actionable feedback. ADK runs the two agents in a fixed-order loop. Critic-controlled termination and the full 30-round production run are planned. Both agents use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
+The standalone Painter uses drawing tools to modify a 200 × 200 pixel canvas. The standalone Critic inspects the rendered image and gives actionable feedback. ADK runs the two agents in a fixed-order loop. The Critic controls early termination, and the workflow has a 30-round maximum. Both agents use Gemma 4 31B through the University of Oulu's OpenAI-compatible Lehmus AI endpoint.
 
 ## Setup
 
@@ -124,7 +124,7 @@ The repeat run recognized the fixture in 3.1 seconds with zero drawing calls. It
 
 ## Standalone Critic
 
-The Generator–Critic pattern separates creating artwork from evaluating it. The Painter uses drawing tools to create or refine a canvas. The Critic sees the same kind of inline PNG and compares it with the original subject. It has no drawing tools, so evaluating artwork does not change it. The fixed-round workflow transfers feedback through ADK session state. Critic-controlled loop termination is planned.
+The Generator–Critic pattern separates creating artwork from evaluating it. The Painter uses drawing tools to create or refine a canvas. The Critic sees the same kind of inline PNG and compares it with the original subject. It has no drawing tools, so evaluating artwork does not change it. The workflow transfers validated feedback through ADK session state and ends early when the Critic returns `stop`.
 
 The Critic assesses subject adherence, composition and placement, colors and contrast, missing details, and visual coherence. It suggests a small number of geometric edits and explains whether further refinement would be worthwhile. Its 0–10 score is subjective and does not determine the decision.
 
@@ -148,25 +148,41 @@ The offline suite passed 60 tests. It checks native schema and PNG transmission 
 
 With revised Painter completion instructions, one guided edit used 5 model responses and 6 successful tool calls in 16.7 seconds, compared with Step 5's 24-call limit exit and 53 successful tool calls in 130.6 seconds. The Step 6 edit produced a final reply and recolored all 2,500 target pixels. It also recolored a 50-pixel white strip immediately above the square, despite the reply claiming the background remained unchanged. The red circle was preserved. The exact-edit check still failed, and these two runs do not establish a general performance trend.
 
-## Two-round ADK workflow
+## ADK workflow and Critic-controlled termination
 
-An ADK `LoopAgent` runs the Painter first and the Critic second each iteration. A single `Runner.run_async` invocation uses one fresh `InMemorySessionService` session and one persistent canvas shared by the two agents. ADK manages iteration and agent execution order. The factory accepts an iteration limit from 1 to 30. The demo fixes it at two.
+One `Runner.run_async` invocation runs the native `LoopAgent` in a fresh `InMemorySessionService` session. ADK runs Painter, then Critic, on the same persistent canvas. The workflow initializes `subject` once. The Painter's `LlmAgent.output_key` stores its latest text in `painter_summary`, and the Critic's output key stages structured feedback as a validated dictionary.
 
-The session starts with the original `subject` and no `critic_feedback`. ADK `LlmAgent.output_key` writes `painter_summary` as text and `critic_feedback` as a Python dictionary validated against the Critic's output schema. The Painter's dynamic instruction provider validates that dictionary again and gives the Painter its exact JSON representation along with the original subject and an up-to-date canvas image. During the initial turn, the provider explicitly says there is no previous feedback. The Critic receives the original subject directly from state and sees the canvas after the Painter's turn.
+The Critic's `before_agent_callback` clears the staging slot each turn. The Runner commits the structured output event before ADK invokes `after_agent_callback`. That callback validates the fresh staged feedback and writes it to `critic_feedback`. ADK 2.14.1 emits a lifecycle event for this state change. If the decision is `stop`, the callback sets `CallbackContext.actions.escalate` on that same event. The Runner persists the feedback, and `LoopAgent` exits before starting another Painter. A `continue` decision leaves the loop running, and the Painter receives the latest validated feedback plus the original subject and canvas. The numerical score plays no part in termination.
 
-An agent turn covers the agent's complete work before the next agent starts. A Painter turn may contain several model requests, and a single model response can request multiple tool calls. The demo's `RunConfig(max_llm_calls=50)` applies across the entire invocation. It allows up to 24 Painter requests per round plus two Critic requests in total, with ADK enforcing the combined budget. ADK 2.14.1 emits a deprecation warning for `LoopAgent` in favor of Workflow. The pinned release runs the native loop successfully.
+The production factory defaults to 30 rounds. `LoopAgent.max_iterations` accepts a caller-selected integer from 1 to 30 through the factory. A completed round contains one completed Painter turn and one completed Critic turn. A turn can involve multiple model calls, and one model response can request multiple drawing tool calls. The default `RunConfig.max_llm_calls` budget is 25 times the configured round limit. The budget applies once across the entire Runner invocation. Override it with a positive integer using `--max-model-calls`. A partial round is a round that started without both agents completing.
+
+| Termination reason | Meaning |
+| --- | --- |
+| `critic_stop` | ADK received a validated Critic stop event. This takes precedence over reaching the round limit on the same turn. |
+| `max_rounds` | ADK completed all allowed rounds and the last Critic decision was continue. |
+| `model_call_limit` | The invocation exhausted the model-call budget. The report retains completed rounds and identifies a partial round. |
+| `error` | Structured feedback was invalid or missing, or execution failed for another reason. The report preserves the last completed critique when available. |
+
+The demo defaults to five rounds. To reproduce the live experiments with local Lehmus credentials and network access, run:
 
 ```sh
-python -m scripts.demo_workflow
-python -m scripts.demo_workflow --subject "Draw a small cabin beside a lake."
+python -m scripts.demo_workflow --max-rounds 5 --output outputs/termination_demo/winter.png
+python -m scripts.demo_workflow --max-rounds 5 --subject 'Draw a small house with a red roof, two windows and a door, surrounded by green grass under a blue sky with a yellow sun.' --output outputs/termination_demo/house.png
 python -m pytest -q
 ```
 
-The demo prints completed turns, summaries, validated critiques, tool statistics, elapsed time, and whether Painter 2 received both the latest critique and the existing canvas. It saves the finished canvas to `outputs/workflow_demo/final.png` and the first-turn diagnostic PNG under `outputs/workflow_demo/diagnostics/`. A Critic `stop` decision remains advisory during the fixed two-round demo. Critic-controlled termination, production round saving, and full conversation logging remain planned.
+The demo prints execution order, completed rounds, summaries, structured critiques, termination reason, tool outcomes, and duration. It saves the canvas and may save a first-round diagnostic image in a separate `diagnostics/` subdirectory. Production round-image saving and complete conversation logging remain planned.
 
-The offline suite verifies both rounds at the LiteLLM boundary, including the original subject, the exact state-derived feedback, and the change from blank to initial artwork to refined artwork. It also checks malformed-feedback handling and the shared model-call limit.
+The offline suite passed 79 tests. Mocked ADK runs cover first-round approval, approval after refinement, a stop on the final round, continued refinement at both a 3-round and 30-round cap, independence from score, invalid or missing feedback, model-call budget exhaustion, and independent workflow state. ADK 2.14.1 emits a `LoopAgent` deprecation warning in favor of Workflow. The pinned release supports the verified lifecycle and escalation behavior.
 
-### Live workflow verification
+### Live termination verification
+
+The house run completed Painter → Critic and ended with `critic_stop` after 26.8 seconds. The Critic scored it 10/10 and approved the requested subject. ADK started no second Painter turn. All eight drawing operations succeeded. The saved image shows the requested house, red roof, two windows, door, grass, blue sky, and sun.
+
+
+The winter run completed five Painter → Critic pairs and ended with `max_rounds` in 458.3 seconds. Its Critic scores were 4, 5, 3, 6, and 4 out of 10, all with `continue`. ADK observed 134 drawing calls, 115 successful and 19 failed. Neither live run had a partial round, model-call budget exit, or endpoint error. Painter 2 received the first Critic feedback and the exact existing image. The final winter PNG differs from the first-round image by 15,937 pixels. The cabin, windows, and tree silhouettes are clearer, while the large green shapes still read as terrain and the snow shadows are detached from their objects. The winter scene did not earn Critic approval.
+
+### Earlier two-round workflow verification
 
 The Lehmus cabin run completed Painter → Critic → Painter → Critic in 138.7 seconds. ADK observed 35 drawing calls, with 32 successes and three failures. Calls comprised 18 polygons, 12 rectangles, three ellipses, and two background fills. The run stayed within the invocation-wide model-call limit.
 

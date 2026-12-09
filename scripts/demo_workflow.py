@@ -1,4 +1,4 @@
-"""Run two native ADK Painter–Critic rounds against Lehmus."""
+"""Run a bounded Painter–Critic workflow against Lehmus."""
 
 import argparse
 import asyncio
@@ -7,20 +7,17 @@ import logging
 import re
 from collections import Counter
 from pathlib import Path
-from time import perf_counter
 
 import litellm
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.llm_request import LlmRequest
 
-from scripts.smoke_test_model import report_error
 from src.canvas import Canvas
-from src.config import Config, load_config
-from src.execution import AgentExecutionError, AgentModelCallLimitExceeded
+from src.config import MAX_ROUNDS, Config, load_config
 from src.model import create_model
 from src.workflow import (
     CRITIC_FEEDBACK,
-    DEMO_MODEL_CALLS,
+    MODEL_CALLS_PER_ROUND,
     PAINTER_SUMMARY,
     create_workflow,
     run_workflow,
@@ -32,16 +29,18 @@ DEFAULT_SUBJECT = (
     "by snow and pine trees, under a dark blue sky with green northern lights "
     "and warm yellow light coming from the cabin windows."
 )
-OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "workflow_demo"
+OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "termination_demo"
 
 
-async def demonstrate(config: Config, subject: str) -> int:
+async def demonstrate(
+    config: Config, subject: str, max_rounds: int, max_model_calls: int | None, output: Path
+) -> int:
     if not subject.strip():
         print("The artwork subject must be nonempty.")
         return 1
     canvas = Canvas()
     workflow = create_workflow(
-        canvas, max_iterations=2, painter_model=create_model(config), critic_model=create_model(config)
+        canvas, max_iterations=max_rounds, painter_model=create_model(config), critic_model=create_model(config)
     )
     observed: list[tuple[str, bytes, bool]] = []
 
@@ -60,25 +59,12 @@ async def demonstrate(config: Config, subject: str) -> int:
     for agent in workflow.sub_agents:
         agent.before_model_callback = [*agent.canonical_before_model_callbacks, observe_request]
 
-    start = perf_counter()
-    try:
-        result = await run_workflow(workflow, subject)
-    except AgentModelCallLimitExceeded as error:
-        print(f"Workflow stopped at the invocation-wide limit of {DEMO_MODEL_CALLS} model calls.")
-        print(f"Observed {len(error.result.calls)} tool calls before the limit.")
-        return 1
-    except AgentExecutionError as error:
-        print(str(error))
-        return 1
-    except Exception as error:
-        print(report_error(error, "workflow"))
-        return 1
+    result = await run_workflow(workflow, subject, max_model_calls=max_model_calls)
 
     def safe(text: str) -> str:
         return re.sub(r"(?im)^.*authorization.*$", "[redacted]", text.replace(config.api_key, "[redacted]"))
 
-    elapsed = perf_counter() - start
-    print("Observed turns: " + " → ".join(name for name, _, _ in observed))
+    print("Agent turns started: " + (" → ".join(result.started_turns) or "(none)"))
     summaries = critiques = 0
     for event in result.events:
         state = event.actions.state_delta
@@ -89,8 +75,6 @@ async def demonstrate(config: Config, subject: str) -> int:
             critiques += 1
             feedback = validate_feedback(state[CRITIC_FEEDBACK])
             print(f"Critic {critiques}: {safe(feedback.model_dump_json(indent=2))}")
-            if critiques == 1 and feedback.decision == "stop":
-                print("The first stop decision is advisory. The fixed two-round loop continues.")
 
     responses = {
         (response.id, response.name): (response.response or {}).get("success")
@@ -105,27 +89,35 @@ async def demonstrate(config: Config, subject: str) -> int:
         call.name if call.name in drawing_tools else "unrecognized" for call in result.calls
     )
     print("Tool types: " + json.dumps(types, sort_keys=True))
-    print(f"Completed {summaries} Painter and {critiques} Critic turns in {elapsed:.1f} s.")
+    print(f"Termination: {result.termination_reason}.")
+    print(f"Completed {result.completed_rounds}/{result.max_rounds} rounds with "
+          f"{result.completed_painter_turns} Painter and {result.completed_critic_turns} Critic "
+          f"turns in {result.duration_seconds:.1f} s (model-call budget: {result.max_model_calls}).")
+    print(f"Partial round: {result.partial_round}.")
+    if result.error:
+        print(result.error)
 
-    if [name for name, _, _ in observed] != ["Painter", "Critic", "Painter", "Critic"]:
-        print("Did not observe all four model-request boundaries.")
-        return 1
-    first_png, second_input, final_png = observed[1][1], observed[2][1], observed[3][1]
-    print(f"Painter 2 received Critic 1 feedback: {observed[2][2]}.")
-    print(f"Painter 2 received the round 1 canvas: {first_png == second_input}.")
-    print(f"Artwork changed in round 2: {first_png != final_png}.")
-    canvas.save_png(OUTPUT / "final.png")
-    diagnostics = OUTPUT / "diagnostics"
-    diagnostics.mkdir(parents=True, exist_ok=True)
-    (diagnostics / "after_first_painter.png").write_bytes(first_png)
-    print(f"Saved artwork to {OUTPUT / 'final.png'}")
-    return 0 if observed[2][2] and first_png == second_input and outcomes[True] else 1
+    if len(observed) >= 3 and [name for name, _, _ in observed[:3]] == ["Painter", "Critic", "Painter"]:
+        first_png, second_input = observed[1][1], observed[2][1]
+        print(f"Painter 2 received Critic 1 feedback: {observed[2][2]}.")
+        print(f"Painter 2 received the round 1 canvas: {first_png == second_input}.")
+        diagnostics = output.parent / "diagnostics"
+        diagnostics.mkdir(parents=True, exist_ok=True)
+        (diagnostics / f"{output.stem}_after_first_painter.png").write_bytes(first_png)
+    canvas.save_png(output)
+    print(f"Saved {'final' if result.succeeded else 'current'} artwork to {output}")
+    return 0 if result.succeeded else 1
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subject", default=DEFAULT_SUBJECT)
+    parser.add_argument("--max-rounds", type=int, default=5, choices=range(1, MAX_ROUNDS + 1))
+    parser.add_argument("--max-model-calls", type=int, help=f"Defaults to {MODEL_CALLS_PER_ROUND} times --max-rounds.")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "winter.png")
     args = parser.parse_args()
+    if args.max_model_calls is not None and args.max_model_calls < 1:
+        parser.error("--max-model-calls must be positive")
     logging.disable(logging.CRITICAL)
     litellm.suppress_debug_info = True
     try:
@@ -133,7 +125,9 @@ def main() -> int:
     except ValueError as error:
         print(f"Configuration error: {error}")
         return 1
-    return asyncio.run(demonstrate(config, args.subject))
+    return asyncio.run(demonstrate(
+        config, args.subject, args.max_rounds, args.max_model_calls, args.output
+    ))
 
 
 if __name__ == "__main__":
