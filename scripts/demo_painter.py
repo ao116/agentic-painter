@@ -6,6 +6,7 @@ import logging
 import re
 from collections import Counter
 from pathlib import Path
+from time import perf_counter
 
 import litellm
 from google.adk.agents.invocation_context import LlmCallsLimitExceededError
@@ -31,6 +32,7 @@ MAX_MODEL_CALLS = 24
 async def draw_subject(config: Config, subject: str, output: Path) -> int:
     canvas = Canvas()
     blank = canvas.to_png_bytes()
+    start = perf_counter()
     try:
         painter = create_painter(canvas, model=create_model(config))
         result = await run_agent(
@@ -75,9 +77,17 @@ async def draw_subject(config: Config, subject: str, output: Path) -> int:
     summary = result.text.replace(config.api_key, "[redacted]")
     summary = re.sub(r"(?im)^.*authorization.*$", "[redacted]", summary)
     print(f"Painter response: {summary or '(no final text)'}")
+    print(f"Execution time: {perf_counter() - start:.1f} s.")
     succeeded = totals["successful"]
     print(f"Tool calls: {len(result.calls)} total, {succeeded} successful, "
           f"{totals['failed']} failed, {totals['unconfirmed']} unconfirmed.")
+    failures = Counter(
+        str(data.get("error", "Drawing tool returned an error."))
+        for data in responses.values() if data.get("success") is False
+    )
+    for reason, count in failures.most_common():
+        sanitized = re.sub(r"(?im)^.*authorization.*$", "[redacted]", reason.replace(config.api_key, "[redacted]"))
+        print(f"Drawing failures ({count}): {sanitized}")
     for name, counts in sorted(by_tool.items()):
         print(f"  {name}: {counts['successful']} successful, "
               f"{counts['failed']} failed, {counts['unconfirmed']} unconfirmed.")

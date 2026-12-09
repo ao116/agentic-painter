@@ -80,7 +80,7 @@ The demonstration saves `outputs/canvas_demo/demo.png`. Both commands work offli
 
 The Painter is an ADK `LlmAgent` that interprets a subject and chooses geometric operations to draw it. Its instructions cover the canvas coordinate system, efficient layering from background to foreground, and a final summary based on the drawing operations it performed.
 
-`Canvas` owns the pixels and validates input. `create_drawing_tools(canvas)` binds five typed Python functions to that instance, and ADK registers them as function tools. The polygon schema exposes a nested array of integers for `[x, y]` pairs. Each operation returns structured feedback, either `{"success": true}` or `{"success": false, "error": "..."}`, so the Painter can correct invalid arguments and retry. A failed validation leaves the canvas unchanged.
+`Canvas` owns the pixels and validates input. `create_drawing_tools(canvas)` binds nine typed Python functions to that instance, and ADK registers them as function tools. The polygon schema exposes a nested array of integers for `[x, y]` pairs. Each operation returns structured feedback, either `{"success": true}` or `{"success": false, "error": "..."}`, so the Painter can correct invalid arguments and retry. A failed validation leaves the canvas unchanged.
 
 From the project root, with the virtual environment activated, a configured Lehmus key, and university network or VPN access, run:
 
@@ -92,7 +92,7 @@ python -m pytest -q
 
 The demo starts with a fresh canvas and prompts the Painter to draw a house by default. ADK manages all drawing calls. The demo prints the final answer and tool outcomes, then saves a non-blank drawing to `outputs/painter_demo/painter.png` by default. ADK allows at most 24 model calls per invocation. Exceeding the limit exits with an error and does not save a completed drawing.
 
-Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. The standalone demo runs only the Painter.
+Offline tests verify the tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. The standalone demo runs only the Painter.
 
 ## Multimodal canvas access
 
@@ -187,3 +187,48 @@ The winter run completed five Painter → Critic pairs and ended with `max_round
 The Lehmus cabin run completed Painter → Critic → Painter → Critic in 138.7 seconds. ADK observed 35 drawing calls, with 32 successes and three failures. Calls comprised 18 polygons, 12 rectangles, three ellipses, and two background fills. The run stayed within the invocation-wide model-call limit.
 
 Painter 2's outgoing request contained Critic 1's validated feedback and a PNG byte-identical to the image Critic 1 evaluated. Comparing the saved diagnostic and final PNGs showed 14,880 changed pixels. The second image has two distinct yellow windows, more recognizable stepped pine silhouettes, and a rounded aurora outline. The aurora is still a solid green mass, and snow still obscures the cabin base. The Critic scored the images 5/10 and 6/10 and chose `continue` both times. The demo completed at its fixed iteration limit.
+
+## Advanced drawing and focused refinement
+
+The original line, rectangle, ellipse, and polygon tools accept an optional opacity from 0 to 1. Their default remains fully opaque. `fill_background` still overwrites the full canvas. Coordinates remain zero-based integers from 0 through 199, and colors use `#RRGGBB`.
+
+| Tool | Parameters and behavior |
+| --- | --- |
+| `draw_gradient` | Inclusive bounds `x1, y1, x2, y2`, `start_color`, `end_color`, `direction="vertical"`, and `opacity=1.0`. Use `horizontal` for left to right. The first pixel of a one-pixel gradient uses the start color. |
+| `draw_bezier_curve` | Four `points` as `[x, y]` pairs in start, first handle, second handle, end order, `color`, `width=1`, and `opacity=1.0`. The curve is sampled along its control polygon and drawn as a connected stroke. |
+| `draw_glow` | Center `x, y`, `radius` from 1 to 200, `color`, and `opacity=1.0`. Opacity is strongest at the center and falls smoothly to zero at the radius. |
+| `draw_points` | One to 100 explicit `points`, `color`, `radius=1` from 1 to 20, and `opacity=1.0`. Overlapping dots in one call share a single coverage mask. |
+
+All operations validate their parameters before changing pixels. Glow and dot coverage clips at the edges while their centers must lie inside the canvas. Alpha blending keeps the canvas RGB. ADK schema tests and a mocked Painter exchange verify that all four new tools can execute in one model turn and that LiteLLM receives the updated PNG on the next request.
+
+The Painter makes a concise composition plan in its regular turn. It considers the focal point, proportions, palette, lighting, and layering, then establishes the scene before detailing. During refinement it uses the current image and latest Critic feedback to target one or two improvements while preserving successful areas. The Critic now considers visual coherence, depth, proportions, light, and artifacts, and prioritizes feasible local edits.
+
+With the virtual environment active and Lehmus configured for the live commands:
+
+```sh
+python -m scripts.demo_advanced_canvas
+python -m pytest -q
+python -m scripts.demo_painter --subject 'Draw a peaceful night sky with a smooth dark-blue-to-purple gradient, a softly glowing moon, scattered stars and flowing green ribbons of light. Render the scene on the canvas using the registered drawing tools.' --output outputs/artistic_quality_demo/night.png
+python -m scripts.demo_workflow --max-rounds 5 --round-snapshots --output outputs/artistic_quality_demo/winter/final.png
+```
+
+The sampler saves `outputs/advanced_canvas_demo/primitives.png` and verifies representative pixels. The winter demo's optional diagnostics save one PNG per completed Painter turn and the structured Critic feedback separately from production output. The offline suite passed 105 tests.
+
+The first live night-sky attempt returned proposed code and made zero tool calls. The retry finished in 35.7 seconds with seven successful operations out of ten, including each new tool. Three Bézier requests failed validation for the last control point's x-coordinate before successful retries. The gradient and moon halo are visible and the green ribbons have smooth trajectories. The ribbons have fairly uniform widths and abrupt ends at the canvas edge.
+
+### Visual baseline
+
+The Step 8 house uses readable silhouettes and flat colors. In the first winter round, the bright angular aurora dominates the sky and crowds the cabin roof, and the foreground is mostly white. The five-round winter image separates the cabin and its lit windows more clearly, but the green triangles resemble a second tree line and the blue-grey snow shadows are disconnected. The earlier two-round workflow image rounds the aurora into a solid green mass and still partly buries the cabin in snow. The earlier winter run recorded 19 failures in aggregate. Its retained output does not identify their individual arguments.
+
+### Five-round winter comparison
+
+Both runs used the original subject, Gemma model, 200 × 200 canvas, five-round cap, and 125-model-call budget.
+
+| Run | Critic scores by round | Outcome | Drawing calls | Time |
+| --- | --- | --- | --- | --- |
+| Previous | 4, 5, 3, 6, 4 | Five rounds, all continue | 134 total, 115 successful, 19 failed | 458.3 s |
+| Advanced | 6, 7, 5, 7, 7 | Five rounds, all continue | 118 total, 115 successful, 3 failed | 441.9 s |
+
+The advanced workflow called Bézier 19 times, ellipse 2, glow 6, gradient 2, line 51, grouped points 7, polygon 24, rectangle 6, and background fill once. Two Bézier calls and one polygon call failed on an out-of-range x-coordinate. The second Painter received the exact first-round canvas and feedback. The diagnostic PNGs show a strong initial cabin, layered aurora and snow drifts in round two, growing wall detail in rounds three and four, and heavy tree occlusion by round five. The sky and lighting improved compared with the earlier flat green triangles and detached snow shadows. The earlier image gives a clearer view of the cabin. The new image remains limited by flat foliage, broad aurora bands, and clutter around the focal point. Some Critic suggestions exceeded the raster toolset, such as group movement and gradient transparency at only one endpoint.
+
+Run `python -m scripts.demo_critic --compare-winter` for independent evaluations under the same current Critic configuration. It scored both saved canvases 6/10 and chose continue for each. The two evaluations left the source images unchanged and saved their feedback under `outputs/artistic_quality_demo/winter/comparison/`. Per-round scores across configurations are subjective and the paired experiment does not establish a general quality or runtime improvement.

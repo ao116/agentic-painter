@@ -1,5 +1,6 @@
-"""Evaluate three canvas images in independent live ADK Critic sessions."""
+"""Evaluate canvas images in independent live ADK Critic sessions."""
 
+import argparse
 import asyncio
 import logging
 from pathlib import Path
@@ -10,6 +11,7 @@ from google.genai import types
 from pydantic import ValidationError
 
 from scripts.demo_painter import DEFAULT_SUBJECT
+from scripts.demo_workflow import DEFAULT_SUBJECT as WINTER_SUBJECT
 from scripts.smoke_test_model import report_error
 from src.canvas import Canvas
 from src.config import Config, load_config
@@ -31,10 +33,15 @@ def incomplete_canvas() -> Canvas:
     return canvas
 
 
-async def evaluate(config: Config, name: str, canvas: Canvas) -> bool:
+async def evaluate(
+    config: Config, name: str, canvas: Canvas, *, subject: str = DEFAULT_SUBJECT,
+    output_dir: Path | None = None,
+) -> bool:
     before = canvas.to_png_bytes()
-    canvas.save_png(OUTPUT / f"{name}.png")
-    prompt = types.Content(role="user", parts=[types.Part.from_text(text=DEFAULT_SUBJECT)])
+    if output_dir is None:
+        output_dir = OUTPUT
+        canvas.save_png(output_dir / f"{name}.png")
+    prompt = types.Content(role="user", parts=[types.Part.from_text(text=subject)])
     started = perf_counter()
     try:
         result = await run_agent(create_critic(canvas, model=create_model(config)), prompt)
@@ -53,7 +60,8 @@ async def evaluate(config: Config, name: str, canvas: Canvas) -> bool:
     if config.api_key in str(feedback.model_dump()):
         print(f"{name}: feedback suppressed because it contained a credential.")
         return False
-    (OUTPUT / f"{name}.json").write_text(output + "\n", encoding="utf-8")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / f"{name}.json").write_text(output + "\n", encoding="utf-8")
     print(f"{name}: {perf_counter() - started:.1f} s, unchanged canvas: {unchanged}")
     print(output)
     return unchanged
@@ -75,7 +83,30 @@ async def run_experiments(config: Config) -> int:
     return 0 if all(results) else 1
 
 
+
+async def compare_winter(config: Config) -> int:
+    comparison = ROOT / "outputs" / "artistic_quality_demo" / "winter"
+    paths = {
+        "previous": ROOT / "outputs" / "termination_demo" / "winter.png",
+        "advanced": comparison / "final.png",
+    }
+    results = []
+    for name, path in paths.items():
+        try:
+            canvas = Canvas.from_png(path)
+        except (OSError, ValueError):
+            print(f"Could not load a valid RGB canvas from {path}.")
+            return 1
+        results.append(await evaluate(
+            config, name, canvas, subject=WINTER_SUBJECT, output_dir=comparison / "comparison"
+        ))
+    return 0 if all(results) else 1
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-winter", action="store_true", help="Evaluate both saved winter scenes.")
+    args = parser.parse_args()
     logging.disable(logging.CRITICAL)
     litellm.suppress_debug_info = True
     try:
@@ -83,7 +114,7 @@ def main() -> int:
     except ValueError as error:
         print(f"Configuration error: {error}")
         return 1
-    return asyncio.run(run_experiments(config))
+    return asyncio.run(compare_winter(config) if args.compare_winter else run_experiments(config))
 
 
 if __name__ == "__main__":

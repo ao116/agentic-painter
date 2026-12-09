@@ -33,7 +33,8 @@ OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "termination_demo"
 
 
 async def demonstrate(
-    config: Config, subject: str, max_rounds: int, max_model_calls: int | None, output: Path
+    config: Config, subject: str, max_rounds: int, max_model_calls: int | None, output: Path,
+    *, round_snapshots: bool = False,
 ) -> int:
     if not subject.strip():
         print("The artwork subject must be nonempty.")
@@ -43,6 +44,14 @@ async def demonstrate(
         canvas, max_iterations=max_rounds, painter_model=create_model(config), critic_model=create_model(config)
     )
     observed: list[tuple[str, bytes, bool]] = []
+    painter_snapshots: list[bytes] = []
+    critiques_json = []
+
+    def observe_painter_end(callback_context: CallbackContext) -> None:
+        painter_snapshots.append(canvas.to_png_bytes())
+
+    if round_snapshots:
+        workflow.sub_agents[0].after_agent_callback = observe_painter_end
 
     def observe_request(callback_context: CallbackContext, llm_request: LlmRequest) -> None:
         name = callback_context.agent_name
@@ -74,14 +83,25 @@ async def demonstrate(
         if CRITIC_FEEDBACK in state:
             critiques += 1
             feedback = validate_feedback(state[CRITIC_FEEDBACK])
-            print(f"Critic {critiques}: {safe(feedback.model_dump_json(indent=2))}")
+            feedback_data = feedback.model_dump()
+            for field in ("strengths", "issues", "suggestions"):
+                feedback_data[field] = [safe(text) for text in feedback_data[field]]
+            feedback_data["reason"] = safe(feedback_data["reason"])
+            critiques_json.append(feedback_data)
+            print(f"Critic {critiques}: {json.dumps(feedback_data, indent=2)}")
 
     responses = {
-        (response.id, response.name): (response.response or {}).get("success")
+        (response.id, response.name): response.response or {}
         for response in result.responses
         if response.id
     }
-    outcomes = Counter(responses.get((call.id, call.name)) for call in result.calls)
+    outcomes = Counter(responses.get((call.id, call.name), {}).get("success") for call in result.calls)
+    failures = Counter(
+        safe(str(data.get("error", "Drawing tool returned an error.")))
+        for data in responses.values() if data.get("success") is False
+    )
+    for reason, count in failures.most_common():
+        print(f"Drawing failures ({count}): {reason}")
     print(f"Tool calls: {len(result.calls)} total, {outcomes[True]} successful, "
           f"{outcomes[False]} failed, {outcomes[None]} unconfirmed.")
     drawing_tools = {tool.__name__ for tool in workflow.sub_agents[0].tools}
@@ -101,9 +121,18 @@ async def demonstrate(
         first_png, second_input = observed[1][1], observed[2][1]
         print(f"Painter 2 received Critic 1 feedback: {observed[2][2]}.")
         print(f"Painter 2 received the round 1 canvas: {first_png == second_input}.")
+        if not round_snapshots:
+            diagnostics = output.parent / "diagnostics"
+            diagnostics.mkdir(parents=True, exist_ok=True)
+            (diagnostics / f"{output.stem}_after_first_painter.png").write_bytes(first_png)
+    if round_snapshots:
         diagnostics = output.parent / "diagnostics"
         diagnostics.mkdir(parents=True, exist_ok=True)
-        (diagnostics / f"{output.stem}_after_first_painter.png").write_bytes(first_png)
+        for index, png in enumerate(painter_snapshots[:result.completed_painter_turns], start=1):
+            (diagnostics / f"painter-turn-{index:02}.png").write_bytes(png)
+        (diagnostics / "critic-feedback.json").write_text(
+            json.dumps(critiques_json, indent=2) + "\n", encoding="utf-8"
+        )
     canvas.save_png(output)
     print(f"Saved {'final' if result.succeeded else 'current'} artwork to {output}")
     return 0 if result.succeeded else 1
@@ -115,6 +144,7 @@ def main() -> int:
     parser.add_argument("--max-rounds", type=int, default=5, choices=range(1, MAX_ROUNDS + 1))
     parser.add_argument("--max-model-calls", type=int, help=f"Defaults to {MODEL_CALLS_PER_ROUND} times --max-rounds.")
     parser.add_argument("--output", type=Path, default=OUTPUT / "winter.png")
+    parser.add_argument("--round-snapshots", action="store_true", help="Save per-turn diagnostic PNGs and critiques.")
     args = parser.parse_args()
     if args.max_model_calls is not None and args.max_model_calls < 1:
         parser.error("--max-model-calls must be positive")
@@ -126,7 +156,8 @@ def main() -> int:
         print(f"Configuration error: {error}")
         return 1
     return asyncio.run(demonstrate(
-        config, args.subject, args.max_rounds, args.max_model_calls, args.output
+        config, args.subject, args.max_rounds, args.max_model_calls, args.output,
+        round_snapshots=args.round_snapshots,
     ))
 
 

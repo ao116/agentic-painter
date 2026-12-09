@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
@@ -20,13 +21,17 @@ from src.painter import create_painter
 
 def test_drawing_tool_schemas() -> None:
     tools = create_drawing_tools(Canvas())
-    coordinates = {"x1", "y1", "x2", "y2", "color"}
+    coordinates = {"x1", "y1", "x2", "y2", "color", "opacity"}
     expected = {
         "draw_line": coordinates | {"width"},
         "draw_rectangle": coordinates,
         "draw_ellipse": coordinates,
-        "draw_polygon": {"points", "color"},
+        "draw_polygon": {"points", "color", "opacity"},
         "fill_background": {"color"},
+        "draw_gradient": (coordinates - {"color"}) | {"start_color", "end_color", "direction"},
+        "draw_bezier_curve": {"points", "color", "width", "opacity"},
+        "draw_glow": {"x", "y", "radius", "color", "opacity"},
+        "draw_points": {"points", "radius", "color", "opacity"},
     }
     declarations = [FunctionTool(tool)._get_declaration() for tool in tools]
     assert [declaration.name for declaration in declarations] == list(expected)
@@ -72,7 +77,7 @@ def test_drawing_wrappers_target_their_canvas_and_report_errors() -> None:
 
 def test_wrapper_does_not_hide_unexpected_errors() -> None:
     canvas = Canvas()
-    tool = create_drawing_tools(canvas)[-1]
+    tool = next(tool for tool in create_drawing_tools(canvas) if tool.__name__ == "fill_background")
     with patch.object(canvas, "fill_background", side_effect=RuntimeError("unexpected")):
         with pytest.raises(RuntimeError, match="unexpected"):
             tool("#000000")
@@ -103,7 +108,7 @@ def test_painter_executes_an_adk_tool_and_returns_result_to_model() -> None:
     assert isinstance(agent, LlmAgent)
     assert agent.name == "Painter"
     assert agent.model is model
-    assert len(agent.tools) == 5
+    assert len(agent.tools) == 9
     transport = AsyncMock(side_effect=[
         polygon_call(),
         ModelResponse(choices=[{
@@ -143,3 +148,56 @@ def test_painter_model_call_limit_is_reported() -> None:
     assert transport.await_count == 1
     assert len(error.value.result.calls) == 1
     assert error.value.result.responses[0].response == {"success": True}
+
+
+def test_advanced_tools_update_the_png_sent_to_the_next_model_turn() -> None:
+    canvas = Canvas()
+    painter = create_painter(canvas, model=LiteLlm(model="openai/offline-model"))
+    operations = {
+        "draw_gradient": {
+            "x1": 10, "y1": 10, "x2": 14, "y2": 14,
+            "start_color": "#000000", "end_color": "#FF0000", "direction": "horizontal",
+        },
+        "draw_bezier_curve": {
+            "points": [[20, 20], [24, 45], [34, 45], [40, 20]], "color": "#0000FF",
+            "width": 2, "opacity": 0.5,
+        },
+        "draw_glow": {"x": 60, "y": 60, "radius": 8, "color": "#FF0000"},
+        "draw_points": {"points": [[90, 90], [100, 100]], "color": "#000000"},
+    }
+    transport = AsyncMock(side_effect=[
+        ModelResponse(choices=[{
+            "message": {"role": "assistant", "tool_calls": [
+                {"id": name, "type": "function",
+                 "function": {"name": name, "arguments": json.dumps(args)}}
+                for name, args in operations.items()
+            ]},
+            "finish_reason": "tool_calls",
+        }]),
+        ModelResponse(choices=[{
+            "message": {"role": "assistant", "content": "The sampler is drawn."},
+            "finish_reason": "stop",
+        }]),
+    ])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        result = asyncio.run(run_agent(
+            painter, types.Content(role="user", parts=[types.Part.from_text(text="Draw a sampler.")])
+        ))
+
+    assert [call.name for call in result.calls] == list(operations)
+    assert [response.response for response in result.responses] == [{"success": True}] * 4
+    first, second = [call.kwargs for call in transport.await_args_list]
+    schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in first["tools"]}
+    assert schemas["draw_gradient"]["properties"]["direction"]["enum"] == ["horizontal", "vertical"]
+    assert schemas["draw_glow"]["properties"]["opacity"]["type"] == "number"
+    assert schemas["draw_bezier_curve"]["properties"]["points"]["items"]["items"]["type"] == "integer"
+
+    assert [message["tool_call_id"] for message in second["messages"] if message["role"] == "tool"] == list(operations)
+    uri = second["messages"][-1]["content"][-1]["image_url"]["url"]
+    png = base64.b64decode(uri.removeprefix("data:image/png;base64,"), validate=True)
+    assert png == canvas.to_png_bytes()
+    with Image.open(BytesIO(png)) as image:
+        assert image.getpixel((14, 14)) == (255, 0, 0)
+        assert image.getpixel((20, 20)) == (127, 127, 255)
+        assert image.getpixel((60, 60)) == (255, 0, 0)
+        assert image.getpixel((90, 90)) == (0, 0, 0)
