@@ -1,0 +1,140 @@
+"""Run two native ADK Painter–Critic rounds against Lehmus."""
+
+import argparse
+import asyncio
+import json
+import logging
+import re
+from collections import Counter
+from pathlib import Path
+from time import perf_counter
+
+import litellm
+from google.adk.agents.callback_context import CallbackContext
+from google.adk.models.llm_request import LlmRequest
+
+from scripts.smoke_test_model import report_error
+from src.canvas import Canvas
+from src.config import Config, load_config
+from src.execution import AgentExecutionError, AgentModelCallLimitExceeded
+from src.model import create_model
+from src.workflow import (
+    CRITIC_FEEDBACK,
+    DEMO_MODEL_CALLS,
+    PAINTER_SUMMARY,
+    create_workflow,
+    run_workflow,
+    validate_feedback,
+)
+
+DEFAULT_SUBJECT = (
+    "Draw a small wooden cabin in a Finnish winter landscape at night, surrounded "
+    "by snow and pine trees, under a dark blue sky with green northern lights "
+    "and warm yellow light coming from the cabin windows."
+)
+OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "workflow_demo"
+
+
+async def demonstrate(config: Config, subject: str) -> int:
+    if not subject.strip():
+        print("The artwork subject must be nonempty.")
+        return 1
+    canvas = Canvas()
+    workflow = create_workflow(
+        canvas, max_iterations=2, painter_model=create_model(config), critic_model=create_model(config)
+    )
+    observed: list[tuple[str, bytes, bool]] = []
+
+    def observe_request(callback_context: CallbackContext, llm_request: LlmRequest) -> None:
+        name = callback_context.agent_name
+        if observed and observed[-1][0] == name:
+            return
+        snapshot = llm_request.contents[-1].parts[-1].inline_data.data
+        feedback = callback_context.state.get(CRITIC_FEEDBACK)
+        has_feedback = feedback is not None and (
+            validate_feedback(feedback).model_dump_json()
+            in str(llm_request.config.system_instruction)
+        )
+        observed.append((name, snapshot, has_feedback))
+
+    for agent in workflow.sub_agents:
+        agent.before_model_callback = [*agent.canonical_before_model_callbacks, observe_request]
+
+    start = perf_counter()
+    try:
+        result = await run_workflow(workflow, subject)
+    except AgentModelCallLimitExceeded as error:
+        print(f"Workflow stopped at the invocation-wide limit of {DEMO_MODEL_CALLS} model calls.")
+        print(f"Observed {len(error.result.calls)} tool calls before the limit.")
+        return 1
+    except AgentExecutionError as error:
+        print(str(error))
+        return 1
+    except Exception as error:
+        print(report_error(error, "workflow"))
+        return 1
+
+    def safe(text: str) -> str:
+        return re.sub(r"(?im)^.*authorization.*$", "[redacted]", text.replace(config.api_key, "[redacted]"))
+
+    elapsed = perf_counter() - start
+    print("Observed turns: " + " → ".join(name for name, _, _ in observed))
+    summaries = critiques = 0
+    for event in result.events:
+        state = event.actions.state_delta
+        if PAINTER_SUMMARY in state:
+            summaries += 1
+            print(f"Painter {summaries}: {safe(state[PAINTER_SUMMARY])}")
+        if CRITIC_FEEDBACK in state:
+            critiques += 1
+            feedback = validate_feedback(state[CRITIC_FEEDBACK])
+            print(f"Critic {critiques}: {safe(feedback.model_dump_json(indent=2))}")
+            if critiques == 1 and feedback.decision == "stop":
+                print("The first stop decision is advisory. The fixed two-round loop continues.")
+
+    responses = {
+        (response.id, response.name): (response.response or {}).get("success")
+        for response in result.responses
+        if response.id
+    }
+    outcomes = Counter(responses.get((call.id, call.name)) for call in result.calls)
+    print(f"Tool calls: {len(result.calls)} total, {outcomes[True]} successful, "
+          f"{outcomes[False]} failed, {outcomes[None]} unconfirmed.")
+    drawing_tools = {tool.__name__ for tool in workflow.sub_agents[0].tools}
+    types = Counter(
+        call.name if call.name in drawing_tools else "unrecognized" for call in result.calls
+    )
+    print("Tool types: " + json.dumps(types, sort_keys=True))
+    print(f"Completed {summaries} Painter and {critiques} Critic turns in {elapsed:.1f} s.")
+
+    if [name for name, _, _ in observed] != ["Painter", "Critic", "Painter", "Critic"]:
+        print("Did not observe all four model-request boundaries.")
+        return 1
+    first_png, second_input, final_png = observed[1][1], observed[2][1], observed[3][1]
+    print(f"Painter 2 received Critic 1 feedback: {observed[2][2]}.")
+    print(f"Painter 2 received the round 1 canvas: {first_png == second_input}.")
+    print(f"Artwork changed in round 2: {first_png != final_png}.")
+    canvas.save_png(OUTPUT / "final.png")
+    diagnostics = OUTPUT / "diagnostics"
+    diagnostics.mkdir(parents=True, exist_ok=True)
+    (diagnostics / "after_first_painter.png").write_bytes(first_png)
+    print(f"Saved artwork to {OUTPUT / 'final.png'}")
+    return 0 if observed[2][2] and first_png == second_input and outcomes[True] else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--subject", default=DEFAULT_SUBJECT)
+    args = parser.parse_args()
+    logging.disable(logging.CRITICAL)
+    litellm.suppress_debug_info = True
+    try:
+        config = load_config()
+    except ValueError as error:
+        print(f"Configuration error: {error}")
+        return 1
+    return asyncio.run(demonstrate(config, args.subject))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

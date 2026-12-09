@@ -1,0 +1,166 @@
+import asyncio
+import base64
+import json
+from io import BytesIO
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+from google.adk.agents import LoopAgent
+from google.adk.agents.callback_context import CallbackContext
+from google.adk.models.lite_llm import LiteLlm
+from google.adk.models.llm_request import LlmRequest
+from litellm import ModelResponse
+from PIL import Image
+
+from src.canvas import Canvas
+from src.critic import CriticFeedback
+from src.execution import AgentExecutionError, AgentModelCallLimitExceeded
+from src.workflow import CRITIC_FEEDBACK, PAINTER_SUMMARY, SUBJECT, create_workflow, run_workflow
+
+SUBJECT_TEXT = "Draw a red square and a yellow sun."
+
+
+def workflow_for(canvas: Canvas, rounds: int = 2) -> LoopAgent:
+    return create_workflow(
+        canvas,
+        rounds,
+        painter_model=LiteLlm(model="openai/mock-painter"),
+        critic_model=LiteLlm(model="openai/mock-critic"),
+    )
+
+
+def reply(text: str) -> ModelResponse:
+    return ModelResponse(choices=[{
+        "message": {"role": "assistant", "content": text},
+        "finish_reason": "stop",
+    }])
+
+
+def draw(name: str, arguments: dict, call_id: str) -> ModelResponse:
+    return ModelResponse(choices=[{
+        "message": {"role": "assistant", "tool_calls": [{
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)},
+        }]},
+        "finish_reason": "tool_calls",
+    }])
+
+
+def feedback(decision: str) -> CriticFeedback:
+    improve = decision == "continue"
+    return CriticFeedback(
+        strengths=["The red square is visible."],
+        issues=["There is no sun."] if improve else [],
+        suggestions=["Draw a yellow ellipse in the upper-right area."] if improve else [],
+        score=5 if improve else 9,
+        decision=decision,
+        reason="The scene needs a sun." if improve else "Both requested elements are visible.",
+    )
+
+
+@pytest.mark.parametrize("rounds", [0, -1, 31, 1.5, True, "2", None])
+def test_rejects_invalid_iteration_limits(rounds: object) -> None:
+    with pytest.raises(ValueError, match="integer from 1 to 30"):
+        create_workflow(Canvas(), rounds)
+
+
+def test_independent_workflows_bind_both_agents_to_the_correct_canvas() -> None:
+    first, second = Canvas(), Canvas()
+    separate = workflow_for(second, 30)
+    loop = workflow_for(first)
+    assert isinstance(loop, LoopAgent)
+    assert [agent.name for agent in loop.sub_agents] == ["Painter", "Critic"]
+    assert not loop.sub_agents[1].tools
+    assert separate.max_iterations == 30
+    fill = next(tool for tool in loop.sub_agents[0].tools if tool.__name__ == "fill_background")
+    assert fill("#FF0000") == {"success": True}
+    assert first.to_png_bytes() != second.to_png_bytes()
+    for workflow, canvas in ((loop, first), (separate, second)):
+        for agent in workflow.sub_agents:
+            request = LlmRequest()
+            agent.before_model_callback(Mock(spec=CallbackContext), request)
+            assert request.contents[-1].parts[-1].inline_data.data == canvas.to_png_bytes()
+
+
+def snapshot(messages: list[dict]) -> bytes:
+    images = [
+        part["image_url"]["url"]
+        for message in messages
+        if isinstance(message["content"], list)
+        for part in message["content"]
+        if part["type"] == "image_url"
+    ]
+    assert len(images) == 1
+    prefix, data = images[0].split(",", 1)
+    assert prefix == "data:image/png;base64"
+    return base64.b64decode(data, validate=True)
+
+
+def test_two_rounds_use_state_feedback_and_persist_canvas() -> None:
+    canvas = Canvas()
+    blank = canvas.to_png_bytes()
+    first_critique = feedback("continue")
+    second_critique = feedback("stop")
+    transport = AsyncMock(side_effect=[
+        draw("draw_rectangle", {"x1": 10, "y1": 10, "x2": 30, "y2": 30, "color": "#FF0000"}, "rect"),
+        reply("I drew the red square."),
+        reply(first_critique.model_dump_json()),
+        draw("draw_ellipse", {"x1": 145, "y1": 10, "x2": 175, "y2": 40, "color": "#FFFF00"}, "sun"),
+        reply("I added the sun and kept the square."),
+        reply(second_critique.model_dump_json()),
+    ])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        result = asyncio.run(run_workflow(workflow_for(canvas), SUBJECT_TEXT))
+
+    calls = [call.kwargs for call in transport.await_args_list]
+    assert [call["model"] for call in calls] == [
+        "openai/mock-painter", "openai/mock-painter", "openai/mock-critic",
+        "openai/mock-painter", "openai/mock-painter", "openai/mock-critic",
+    ]
+    messages = [call["messages"] for call in calls]
+    assert all(SUBJECT_TEXT in request[0]["content"] for request in messages)
+    assert "no previous Critic feedback" in messages[0][0]["content"]
+    assert first_critique.model_dump_json() in messages[3][0]["content"]
+    assert not calls[2]["tools"] and not calls[5]["tools"]
+    assert snapshot(messages[0]) == blank
+    first_png = snapshot(messages[1])
+    assert first_png != blank
+    assert first_png == snapshot(messages[2]) == snapshot(messages[3])
+    final_png = snapshot(messages[4])
+    assert final_png != first_png
+    assert final_png == snapshot(messages[5]) == canvas.to_png_bytes()
+    with Image.open(BytesIO(first_png)) as first, Image.open(BytesIO(final_png)) as final:
+        assert first.getpixel((20, 20)) == final.getpixel((20, 20)) == (255, 0, 0)
+        assert first.getpixel((160, 25)) == (255, 255, 255)
+        assert final.getpixel((160, 25)) == (255, 255, 0)
+    assert [event.author for event in result.events if {CRITIC_FEEDBACK, PAINTER_SUMMARY}
+            & event.actions.state_delta.keys()] == ["Painter", "Critic", "Painter", "Critic"]
+    stored = [event.actions.state_delta[CRITIC_FEEDBACK] for event in result.events
+              if CRITIC_FEEDBACK in event.actions.state_delta]
+    assert stored == [first_critique.model_dump(), second_critique.model_dump()]
+    assert len({event.invocation_id for event in result.events}) == 1
+    assert [(event.author, call.name) for event in result.events
+            for call in event.get_function_calls()] == [
+        ("Painter", "draw_rectangle"), ("Painter", "draw_ellipse"),
+    ]
+    assert result.state[SUBJECT] == SUBJECT_TEXT
+    assert result.state[PAINTER_SUMMARY] == "I added the sun and kept the square."
+    assert result.state[CRITIC_FEEDBACK] == second_critique.model_dump()
+    assert [response.response for response in result.responses] == [{"success": True}] * 2
+
+
+def test_rejects_malformed_feedback_before_next_painter_turn() -> None:
+    transport = AsyncMock(side_effect=[reply("Painter summary."), reply('{"score": 999}')])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        with pytest.raises(AgentExecutionError, match="malformed structured Critic feedback"):
+            asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT))
+    assert transport.await_count == 2
+
+
+def test_model_call_limit_counts_across_agents_and_iterations() -> None:
+    transport = AsyncMock(side_effect=[reply("Painter summary."), reply(feedback("stop").model_dump_json())])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        with pytest.raises(AgentModelCallLimitExceeded):
+            asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT, max_model_calls=2))
+    assert transport.await_count == 2

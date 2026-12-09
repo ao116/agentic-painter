@@ -1,10 +1,12 @@
 """Run an ADK agent once in an independent in-memory session."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
-from google.adk.agents import LlmAgent
+from google.adk.agents import BaseAgent
 from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig
+from google.adk.events import Event
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -15,6 +17,8 @@ class AgentResult:
     text: str = ""
     calls: list[types.FunctionCall] = field(default_factory=list)
     responses: list[types.FunctionResponse] = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)
+    state: dict[str, Any] = field(default_factory=dict)
 
 
 class AgentExecutionError(RuntimeError):
@@ -30,12 +34,18 @@ class AgentModelCallLimitExceeded(LlmCallsLimitExceededError):
 
 
 async def run_agent(
-    agent: LlmAgent, message: types.Content, *, run_config: RunConfig | None = None
+    agent: BaseAgent,
+    message: types.Content,
+    *,
+    run_config: RunConfig | None = None,
+    initial_state: dict[str, Any] | None = None,
 ) -> AgentResult:
     sessions = InMemorySessionService()
     app_name = "agentic_painter"
     user_id = "smoke_test"
-    session = await sessions.create_session(app_name=app_name, user_id=user_id)
+    session = await sessions.create_session(
+        app_name=app_name, user_id=user_id, state=initial_state
+    )
     result = AgentResult()
     error_code = None
 
@@ -44,6 +54,7 @@ async def run_agent(
             async for event in runner.run_async(
                 user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
             ):
+                result.events.append(event)
                 if event.error_code:
                     error_code = event.error_code
                     continue
@@ -57,6 +68,12 @@ async def run_agent(
                     ).strip()
                     if text:
                         result.text = text
+            stored = await sessions.get_session(
+                app_name=app_name, user_id=user_id, session_id=session.id
+            )
+            if stored is None:
+                raise AgentExecutionError("ADK did not return the completed session.")
+            result.state = stored.state
 
     except LlmCallsLimitExceededError:
         raise AgentModelCallLimitExceeded(result) from None

@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 
 CANVAS_WIDTH = 200
 CANVAS_HEIGHT = 200
+MAX_ROUNDS = 30
 
 PROJECT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -19,7 +20,7 @@ class Config:
     model_id: str
     canvas_width: int = CANVAS_WIDTH
     canvas_height: int = CANVAS_HEIGHT
-    max_rounds: int = 30
+    max_rounds: int = MAX_ROUNDS
 
 
 def load_config(env_file: Path = PROJECT_ENV_FILE) -> Config:
