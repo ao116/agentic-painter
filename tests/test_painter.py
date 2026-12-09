@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from google.adk.agents import LlmAgent
-from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.tools import FunctionTool
@@ -15,7 +14,7 @@ from PIL import Image
 
 from src.canvas import Canvas
 from src.drawing_tools import create_drawing_tools
-from src.execution import run_agent
+from src.execution import AgentModelCallLimitExceeded, run_agent
 from src.painter import create_painter
 
 
@@ -135,10 +134,12 @@ def test_painter_model_call_limit_is_reported() -> None:
     agent = create_painter(Canvas(), model=LiteLlm(model="openai/offline-model"))
     transport = AsyncMock(return_value=polygon_call())
     with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
-        with pytest.raises(LlmCallsLimitExceededError):
+        with pytest.raises(AgentModelCallLimitExceeded) as error:
             asyncio.run(run_agent(
                 agent,
                 types.Content(role="user", parts=[types.Part.from_text(text="Draw a triangle.")]),
                 run_config=RunConfig(max_llm_calls=1),
             ))
     assert transport.await_count == 1
+    assert len(error.value.result.calls) == 1
+    assert error.value.result.responses[0].response == {"success": True}

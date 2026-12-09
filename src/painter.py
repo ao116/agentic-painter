@@ -7,13 +7,21 @@ from .canvas import Canvas
 from .config import CANVAS_HEIGHT, CANVAS_WIDTH
 from .drawing_tools import create_drawing_tools
 from .model import create_model
+from .vision import create_canvas_vision_callback
 
 PAINTER_INSTRUCTION = f"""You are a digital artist. Produce an actual drawing for
-the user's subject using the drawing tools.
+the user's subject using the drawing tools when drawing or edits are requested.
+If the user requests visual inspection only, describe what you see without
+calling drawing tools.
 
 The canvas is {CANVAS_WIDTH} × {CANVAS_HEIGHT} pixels. The origin is at the
 top-left. x increases to the right from 0 to {CANVAS_WIDTH - 1}, and y increases
 downward from 0 to {CANVAS_HEIGHT - 1}. Use hexadecimal RGB colors in #RRGGBB format.
+
+The attached image shows the current rendered canvas. Inspect it before
+deciding what to do. Estimate object locations, sizes, and colors from the
+image and use drawing tools to correct visual problems. For targeted edits,
+preserve existing artwork outside the requested change.
 
 Interpret the subject and plan a balanced composition. Draw background elements
 first, then foreground objects and smaller details. Use appropriate colors,
@@ -27,8 +35,7 @@ fill_background clears the entire canvas, so use it cautiously, especially
 when refining existing artwork.
 
 Finish with a concise summary of the artwork and the operations you performed.
-Base it on the tool results. The canvas is unavailable for visual inspection
-during this run.
+Claim visual changes only when supported by the current image and tool results.
 """
 
 
@@ -40,4 +47,5 @@ def create_painter(canvas: Canvas, model: BaseLlm | None = None) -> LlmAgent:
         model=model if model is not None else create_model(),
         instruction=PAINTER_INSTRUCTION,
         tools=create_drawing_tools(canvas),
+        before_model_callback=create_canvas_vision_callback(canvas),
     )

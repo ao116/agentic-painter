@@ -1,6 +1,6 @@
 # Agentic Painter
 
-Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, a persistent digital canvas, and a standalone Painter agent.
+Agentic Painter is a university coursework project using Google's Agent Development Kit (ADK). The current implementation includes runtime configuration, a startup command, an ADK model factory, capability smoke tests, a persistent digital canvas, and a standalone Painter agent with visual canvas access.
 
 ## Planned architecture
 
@@ -92,4 +92,32 @@ python -m pytest -q
 
 The demo starts with a fresh canvas and prompts the Painter to draw a house by default. ADK manages all drawing calls. The demo prints the final answer and tool outcomes, then saves a non-blank drawing to `outputs/painter_demo/painter.png` by default. ADK allows at most 24 model calls per invocation. Exceeding the limit exits with an error and does not save a completed drawing.
 
-Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. Visual input for the Painter, the Critic, and multi-agent orchestration are planned for later steps.
+Offline tests verify the five tool schemas and exercise a mocked ADK exchange that draws a polygon, changes actual pixels, and sends the structured result back to the model. The live house demo also completed and saved a valid 200 × 200 RGB PNG. The Critic and multi-agent workflow remain planned.
+
+## Multimodal canvas access
+
+The Painter uses the rendered canvas to locate objects, inspect the result of drawing operations, and make targeted edits to existing artwork. The drawing tools and the vision callback share the same `Canvas` instance.
+
+ADK invokes `LlmAgent.before_model_callback` with `CallbackContext` and `LlmRequest` before each model call. The callback in `src/vision.py` exports the current PNG and appends a labeled `google.genai.types.Content` message with role `user` and a `Part.from_bytes(..., mime_type="image/png")` attachment. Returning `None` lets ADK continue the model call. LiteLLM receives the attachment as an OpenAI-compatible `image_url` content block with a PNG data URI. The snapshot follows the complete assistant-call and tool-response sequence.
+
+The callback assigns a new request-local content list. Existing messages and parts stay intact, and session events do not store the snapshot. If the callback runs twice on one request, it replaces its own snapshot and leaves other attachments intact. A future Critic can use the same callback factory with a supplied canvas.
+
+With local Lehmus credentials and the university network or VPN, run:
+
+```sh
+python -m scripts.demo_painter_vision
+python -m scripts.demo_painter --output outputs/painter_vision/house.png
+python -m pytest -q
+```
+
+The vision script saves `before.png` and `after.png` in `outputs/painter_vision/`. Recognition and editing use separate sessions with identical initial pixels. The model receives the canvas image and the requested action, and the script verifies the edit by comparing pixels from the original blue square, red circle, and white background. Both live commands use the 24-model-call limit. The Step 4 house remains in `outputs/painter_demo/painter.png`.
+
+The offline suite verifies the initial and updated PNG at the LiteLLM transport boundary, checks matching tool call and response IDs, and confirms that session history contains no injected snapshot. Each live turn adds one PNG attachment to the request. This increases the payload relative to text-only requests. The experiments did not benchmark the incremental latency or token cost.
+
+### Live verification
+
+Lehmus accepted both the inline image and the surrounding tool history. In the first recognition run, the Painter correctly identified the red circle in the upper left and blue square in the lower right in 4.2 seconds. It made zero drawing calls, and the canvas bytes were unchanged. The house regression completed with eight successful drawing calls and no failures. The saved 200 × 200 RGB PNG shows the house, red roof, windows, door, grass, and sun.
+
+The first guided edit reached the 24-model-call limit without a final reply. It turned 2,401 of 2,500 blue pixels green, leaving a one-pixel strip on the right and bottom edges. All 2,025 red pixels and 35,475 white pixels were preserved. Exact recoloring from the image alone remains sensitive to the Painter's coordinate estimates.
+
+The repeat run recognized the fixture in 3.1 seconds with zero drawing calls. Its guided edit took 130.6 seconds and again reached the 24-model-call limit without a final reply. ADK executed 53 successful drawing calls, with zero failed or unconfirmed calls. A model call can request multiple tools. The repeat produced the same pixel counts as the first attempt.

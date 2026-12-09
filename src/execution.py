@@ -21,6 +21,14 @@ class AgentExecutionError(RuntimeError):
     """ADK reported an unsuccessful invocation."""
 
 
+class AgentModelCallLimitExceeded(LlmCallsLimitExceededError):
+    """The ADK limit interrupted a run with these observed events."""
+
+    def __init__(self, result: AgentResult) -> None:
+        super().__init__("ADK model-call limit exceeded.")
+        self.result = result
+
+
 async def run_agent(
     agent: LlmAgent, message: types.Content, *, run_config: RunConfig | None = None
 ) -> AgentResult:
@@ -31,26 +39,30 @@ async def run_agent(
     result = AgentResult()
     error_code = None
 
-    async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
-        async for event in runner.run_async(
-            user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
-        ):
-            if event.error_code:
-                error_code = event.error_code
-                continue
-            result.calls.extend(event.get_function_calls())
-            result.responses.extend(event.get_function_responses())
-            if event.is_final_response() and event.content:
-                text = "\n".join(
-                    part.text
-                    for part in event.content.parts or []
-                    if part.text and not part.thought
-                ).strip()
-                if text:
-                    result.text = text
+    try:
+        async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
+            async for event in runner.run_async(
+                user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
+            ):
+                if event.error_code:
+                    error_code = event.error_code
+                    continue
+                result.calls.extend(event.get_function_calls())
+                result.responses.extend(event.get_function_responses())
+                if event.is_final_response() and event.content:
+                    text = "\n".join(
+                        part.text
+                        for part in event.content.parts or []
+                        if part.text and not part.thought
+                    ).strip()
+                    if text:
+                        result.text = text
+
+    except LlmCallsLimitExceededError:
+        raise AgentModelCallLimitExceeded(result) from None
 
     if error_code == LlmCallsLimitExceededError.__name__:
-        raise LlmCallsLimitExceededError("ADK model-call limit exceeded.")
+        raise AgentModelCallLimitExceeded(result)
     if error_code:
         raise AgentExecutionError("ADK reported a model response error.")
     return result
