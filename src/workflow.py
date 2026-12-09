@@ -1,5 +1,7 @@
 """Native Painter–Critic orchestration and termination using ADK session state."""
 
+import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal
@@ -9,6 +11,7 @@ from google.adk.agents import LoopAgent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.agents.run_config import RunConfig
+from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
 from google.genai import types
 from pydantic import ValidationError
@@ -22,8 +25,9 @@ from .painter import PAINTER_INSTRUCTION, create_painter
 SUBJECT = "subject"
 CRITIC_FEEDBACK = "critic_feedback"
 PAINTER_SUMMARY = "painter_summary"
+PAINTER_COMPLETED = "workflow_painter_completed"
 MODEL_CALLS_PER_ROUND = 25
-_TURN_STARTED = "workflow_turn_started"
+TURN_STARTED = "workflow_turn_started"
 _PENDING_FEEDBACK = "critic_turn_feedback"
 
 
@@ -42,6 +46,7 @@ class WorkflowResult(AgentResult):
     partial_round: bool = False
     duration_seconds: float = 0.0
     error: str | None = None
+    interrupted: bool = False
 
     @property
     def succeeded(self) -> bool:
@@ -76,11 +81,16 @@ def _critic_instruction(context: ReadonlyContext) -> str:
 
 
 def _before_painter(callback_context: CallbackContext) -> None:
-    callback_context.state[_TURN_STARTED] = callback_context.agent_name
+    callback_context.state[TURN_STARTED] = callback_context.agent_name
+
+def _after_painter(callback_context: CallbackContext) -> None:
+    # A model's partial plan can accompany a tool call and update output_key.
+    # The lifecycle event marks completion once per whole agent turn.
+    callback_context.state[PAINTER_COMPLETED] = True
 
 
 def _before_critic(callback_context: CallbackContext) -> None:
-    callback_context.state[_TURN_STARTED] = callback_context.agent_name
+    callback_context.state[TURN_STARTED] = callback_context.agent_name
     callback_context.state[_PENDING_FEEDBACK] = None
 
 
@@ -110,6 +120,7 @@ def create_workflow(
     painter.instruction = _painter_instruction
     painter.output_key = PAINTER_SUMMARY
     painter.before_agent_callback = _before_painter
+    painter.after_agent_callback = _after_painter
     critic = create_critic(canvas, model=critic_model)
     critic.instruction = _critic_instruction
     critic.output_key = _PENDING_FEEDBACK
@@ -130,9 +141,9 @@ def _summarize_events(result: WorkflowResult) -> None:
     escalated = False
     for event in result.events:
         delta = event.actions.state_delta
-        if _TURN_STARTED in delta:
+        if TURN_STARTED in delta:
             result.started_turns.append(event.author)
-        if event.author == "Painter" and PAINTER_SUMMARY in delta:
+        if event.author == "Painter" and PAINTER_COMPLETED in delta:
             result.completed_painter_turns += 1
             completed.append(event.author)
         if event.author == "Critic" and CRITIC_FEEDBACK in delta:
@@ -163,7 +174,8 @@ def _summarize_events(result: WorkflowResult) -> None:
 
 
 async def run_workflow(
-    workflow: LoopAgent, subject: str, *, max_model_calls: int | None = None
+    workflow: LoopAgent, subject: str, *, max_model_calls: int | None = None,
+    on_event: Callable[[Event], None] | None = None,
 ) -> WorkflowResult:
     """Run once and report ADK's completed turns and actual termination reason."""
     if not subject.strip():
@@ -184,7 +196,13 @@ async def run_workflow(
             run_config=RunConfig(max_llm_calls=budget),
             initial_state={SUBJECT: subject, CRITIC_FEEDBACK: None, PAINTER_SUMMARY: ""},
             result=result,
+            on_event=on_event,
         )
+    except asyncio.CancelledError:
+        if on_event is None:
+            raise
+        result.interrupted = True
+        result.error = "Drawing interrupted."
     except AgentModelCallLimitExceeded:
         result.termination_reason = "model_call_limit"
         result.error = f"ADK exhausted the invocation-wide budget of {budget} model calls."

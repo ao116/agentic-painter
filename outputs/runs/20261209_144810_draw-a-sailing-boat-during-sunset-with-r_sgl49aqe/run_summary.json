@@ -1,0 +1,70 @@
+{
+  "run_id": "20261209_144810_draw-a-sailing-boat-during-sunset-with-r_sgl49aqe",
+  "subject": "Draw a sailing boat during sunset with reflections on the water",
+  "model": "jwwqblcgkizlhxjjbkcp",
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "started_at": "2026-12-09T14:48:10.601082+00:00",
+  "ended_at": "2026-12-09T14:51:53.175049+00:00",
+  "duration_seconds": 222.573,
+  "max_rounds": 3,
+  "max_model_calls": 75,
+  "completed_painter_turns": 3,
+  "completed_critic_turns": 3,
+  "completed_rounds": 3,
+  "partial_round": false,
+  "started_turns": [
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic"
+  ],
+  "interrupted": false,
+  "critic_rounds": [
+    {
+      "round": 1,
+      "score": 6,
+      "decision": "continue"
+    },
+    {
+      "round": 2,
+      "score": 7,
+      "decision": "continue"
+    },
+    {
+      "round": 3,
+      "score": 8,
+      "decision": "continue"
+    }
+  ],
+  "tool_calls": {
+    "total": 46,
+    "by_type": {
+      "draw_gradient": 3,
+      "draw_ellipse": 1,
+      "draw_glow": 8,
+      "draw_polygon": 11,
+      "draw_line": 12,
+      "draw_rectangle": 4,
+      "draw_bezier_curve": 6,
+      "draw_points": 1
+    },
+    "successful": 45,
+    "failed": 1,
+    "unconfirmed": 0
+  },
+  "termination_reason": "max_rounds",
+  "error": null,
+  "artifact_errors": [],
+  "round_images": [
+    "round_001.png",
+    "round_002.png",
+    "round_003.png"
+  ],
+  "final_image": "final.png",
+  "partial_image": null
+}

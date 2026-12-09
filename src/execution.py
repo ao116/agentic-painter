@@ -1,5 +1,6 @@
 """Run an ADK agent once in an independent in-memory session."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +41,7 @@ async def run_agent(
     run_config: RunConfig | None = None,
     initial_state: dict[str, Any] | None = None,
     result: AgentResult | None = None,
+    on_event: Callable[[Event], None] | None = None,
 ) -> AgentResult:
     sessions = InMemorySessionService()
     app_name = "agentic_painter"
@@ -54,15 +56,17 @@ async def run_agent(
         async with Runner(agent=agent, app_name=app_name, session_service=sessions) as runner:
             try:
                 async for event in runner.run_async(
-                    user_id=user_id, session_id=session.id, new_message=message, run_config=run_config
+                    user_id=user_id, session_id=session.id, new_message=message, run_config=run_config,
                 ):
                     result.events.append(event)
+                    if on_event is not None:
+                        on_event(event)
                     if event.error_code:
                         error_code = event.error_code
                         continue
                     result.calls.extend(event.get_function_calls())
                     result.responses.extend(event.get_function_responses())
-                    if event.is_final_response() and event.content:
+                    if event.author != "user" and event.is_final_response() and event.content:
                         text = "\n".join(
                             part.text
                             for part in event.content.parts or []

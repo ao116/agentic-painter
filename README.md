@@ -21,7 +21,7 @@ Set `LEHMUS_API_KEY` in `.env` to your Lehmus API key. The example supplies the 
 
 ## Running checks
 
-The startup command validates local settings. The offline unit tests use simulated credentials and mock the LiteLLM transport, so they run without university network access.
+The production command starts an interactive drawing session using local settings. The offline unit tests use simulated credentials and mock the LiteLLM transport, so they run without university network access.
 
 ```sh
 python main.py
@@ -171,7 +171,7 @@ python -m scripts.demo_workflow --max-rounds 5 --subject 'Draw a small house wit
 python -m pytest -q
 ```
 
-The demo prints execution order, completed rounds, summaries, structured critiques, termination reason, tool outcomes, and duration. It saves the canvas and may save a first-round diagnostic image in a separate `diagnostics/` subdirectory. Production round-image saving and complete conversation logging remain planned.
+The demo prints execution order, completed rounds, summaries, structured critiques, termination reason, tool outcomes, and duration. It saves the canvas and may save a first-round diagnostic image in a separate `diagnostics/` subdirectory. The production entry point now saves every evaluated round and records the observable conversation.
 
 The offline suite passed 79 tests. Mocked ADK runs cover first-round approval, approval after refinement, a stop on the final round, continued refinement at both a 3-round and 30-round cap, independence from score, invalid or missing feedback, model-call budget exhaustion, and independent workflow state. ADK 2.14.1 emits a `LoopAgent` deprecation warning in favor of Workflow. The pinned release supports the verified lifecycle and escalation behavior.
 
@@ -232,3 +232,56 @@ Both runs used the original subject, Gemma model, 200 × 200 canvas, five-round 
 The advanced workflow called Bézier 19 times, ellipse 2, glow 6, gradient 2, line 51, grouped points 7, polygon 24, rectangle 6, and background fill once. Two Bézier calls and one polygon call failed on an out-of-range x-coordinate. The second Painter received the exact first-round canvas and feedback. The diagnostic PNGs show a strong initial cabin, layered aurora and snow drifts in round two, growing wall detail in rounds three and four, and heavy tree occlusion by round five. The sky and lighting improved compared with the earlier flat green triangles and detached snow shadows. The earlier image gives a clearer view of the cabin. The new image remains limited by flat foliage, broad aurora bands, and clutter around the focal point. Some Critic suggestions exceeded the raster toolset, such as group movement and gradient transparency at only one endpoint.
 
 Run `python -m scripts.demo_critic --compare-winter` for independent evaluations under the same current Critic configuration. It scored both saved canvases 6/10 and chose continue for each. The two evaluations left the source images unchanged and saved their feedback under `outputs/artistic_quality_demo/winter/comparison/`. Per-round scores across configurations are subjective and the paired experiment does not establish a general quality or runtime improvement.
+
+## Interactive terminal and production runs
+
+Run `.venv/bin/python main.py` from the project root. At **What would you like me to draw?**, enter a natural-language request. The app creates a fresh canvas, ADK session, and run directory for each request. It displays Painter and Critic turn progress, then the evaluated canvas and the Critic's score, decision, and suggestions. After the run it displays the last evaluated image and returns to the prompt. Use `exit`, `quit`, or EOF to leave. Ctrl-C interrupts an active drawing, preserves available artifacts, and exits with status 130.
+
+For a single request:
+
+```sh
+.venv/bin/python main.py --subject "Draw a sailing boat during sunset with reflections on the water" --max-rounds 3
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--subject` | Run one nonempty drawing request and exit. Omitting it opens the prompt. |
+| `--max-rounds` | Integer upper bound from 1 to 30. Defaults to 30. The Critic can end the run earlier. |
+| `--max-model-calls` | Positive invocation-wide budget. Defaults to 25 times the round limit. |
+| `--output-dir` | Directory in which to create unique run subdirectories. Defaults to `outputs/runs/`. |
+| `--terminal-width` | Maximum image width in terminal columns. Defaults to 60. |
+| `--no-terminal-image` | Show saved image paths in place of ANSI artwork. |
+
+The renderer scales a Pillow copy to fit the terminal width and uses Unicode upper half-blocks with ANSI true-color foreground and background colors. Each cell represents two vertical pixels, with safe handling for a single pixel on the last row. Saved PNGs keep their original 200 × 200 RGB pixels. Compatible UTF-8 true-color terminals can display the image directly, including VS Code's integrated terminal and macOS terminals that advertise color support. Redirected output, `NO_COLOR`, and unsupported terminals show image paths. You can try the renderer offline without a key:
+
+```sh
+.venv/bin/python -m scripts.demo_terminal_renderer outputs/termination_demo/house.png
+```
+
+### Artifacts and transcript
+
+Each request gets a timestamped directory with a sanitized subject prefix and random suffix. Earlier runs and experimental outputs are preserved.
+
+```text
+outputs/runs/<unique-run-id>/
+  round_001.png
+  round_002.png
+  ...
+  final.png
+  partial.png
+  conversation.jsonl
+  conversation.md
+  run_summary.json
+```
+
+Production uses one existing ADK `Runner.run_async` invocation per request. A Painter `after_agent_callback` marks the completed turn. Intermediate text can update `output_key` during tool execution, so it remains in the transcript as a message. The Critic's before-model callback captures the exact inline canvas PNG. The validated feedback event saves that PNG once for the completed round, including an escalated stop round. `final.png` is the latest evaluated round even when a later turn fails. `partial.png` is written only when a round started and did not complete. A run with no evaluated round has no `final.png`.
+
+The app records the exact submitted text before starting ADK and appends JSONL records for observable events as they arrive. Records include agent identity, round, turn boundaries, visible messages, tool arguments and responses, Critic feedback, image references, and the termination outcome. Entries for unanswered calls identify them as unconfirmed. Image bytes, model thought parts, credentials, and authorization headers are excluded. The transcript can be regenerated with `src.conversation_logger.render_markdown(source, destination)`. The run summary contains round and tool totals, scores and decisions, the model and canvas information, duration, termination, errors, and relative artifact paths. Failed batch runs return a nonzero exit status.
+
+The offline suite passed 121 tests, including actual mocked ADK tool events, pixel-exact evaluated round artifacts, early stops, partial runs, interrupted runs, artifact failure handling, multiple interactive requests, and ANSI layout.
+
+### Live production verification
+
+The sailing-boat request completed three Painter–Critic rounds in 222.6 seconds with a 75-model-call budget. The Critic scored the rounds 6, 7, and 8 out of 10 and chose continue each time. The run terminated at `max_rounds`, with 46 drawing calls, 45 successful, one failed, and zero unconfirmed. There was no partial round or endpoint error. The final canvas shows a sailboat in front of a glowing sunset and layered reflections on the water. The Critic still suggested softer blending at the horizon and stronger rim lighting on the hull.
+
+The production run was exercised through an explicit UTF-8 pseudo-terminal. At 24 columns it emitted 48 ANSI color rows and 1,152 half-blocks across three round previews and the final preview. Redirected output also produced readable paths. The verified run directory is `outputs/runs/20261209_144810_draw-a-sailing-boat-during-sunset-with-r_sgl49aqe/`. Its three round PNGs are full-resolution, `final.png` is byte-identical to the third, and both transcripts were checked for credentials and image payloads. The Markdown transcript regenerated byte-for-byte from JSONL.

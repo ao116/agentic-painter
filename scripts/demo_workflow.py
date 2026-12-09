@@ -51,7 +51,10 @@ async def demonstrate(
         painter_snapshots.append(canvas.to_png_bytes())
 
     if round_snapshots:
-        workflow.sub_agents[0].after_agent_callback = observe_painter_end
+        painter = workflow.sub_agents[0]
+        painter.after_agent_callback = [
+            *painter.canonical_after_agent_callbacks, observe_painter_end
+        ]
 
     def observe_request(callback_context: CallbackContext, llm_request: LlmRequest) -> None:
         name = callback_context.agent_name
