@@ -15,6 +15,7 @@ from PIL import Image
 from src.canvas import Canvas
 from src.critic import CriticFeedback
 from src.workflow import CRITIC_FEEDBACK, PAINTER_SUMMARY, SUBJECT, create_workflow, run_workflow
+from src.vision import CANVAS_LABEL, PREVIOUS_CANVAS_LABEL
 
 SUBJECT_TEXT = "Draw a red square and a yellow sun."
 
@@ -82,7 +83,7 @@ def test_independent_workflows_bind_both_agents_to_the_correct_canvas() -> None:
             assert request.contents[-1].parts[-1].inline_data.data == canvas.to_png_bytes()
 
 
-def snapshot(messages: list[dict]) -> bytes:
+def snapshot(messages: list[dict], *, expected_count: int = 1) -> bytes:
     images = [
         part["image_url"]["url"]
         for message in messages
@@ -90,8 +91,8 @@ def snapshot(messages: list[dict]) -> bytes:
         for part in message["content"]
         if part["type"] == "image_url"
     ]
-    assert len(images) == 1
-    prefix, data = images[0].split(",", 1)
+    assert len(images) == expected_count
+    prefix, data = images[-1].split(",", 1)
     assert prefix == "data:image/png;base64"
     return base64.b64decode(data, validate=True)
 
@@ -128,7 +129,19 @@ def test_two_rounds_use_state_feedback_and_persist_canvas() -> None:
     assert first_png == snapshot(messages[2]) == snapshot(messages[3])
     final_png = snapshot(messages[4])
     assert final_png != first_png
-    assert final_png == snapshot(messages[5]) == canvas.to_png_bytes()
+    assert final_png == snapshot(messages[5], expected_count=2) == canvas.to_png_bytes()
+    first_critic_parts = messages[2][-1]["content"]
+    assert [part["type"] for part in first_critic_parts] == ["text", "image_url"]
+    assert first_critic_parts[0]["text"] == CANVAS_LABEL
+    assert "Previous Critic feedback:" not in messages[2][0]["content"]
+
+    comparison = messages[5][-1]["content"]
+    assert [part["type"] for part in comparison] == ["text", "image_url", "text", "image_url"]
+    assert comparison[0]["text"] == PREVIOUS_CANVAS_LABEL
+    assert comparison[2]["text"] == CANVAS_LABEL
+    assert comparison[1] == first_critic_parts[1]
+    assert comparison[1] != comparison[3]
+    assert "Previous Critic feedback:\n" + first_critique.model_dump_json() in messages[5][0]["content"]
     with Image.open(BytesIO(first_png)) as first, Image.open(BytesIO(final_png)) as final:
         assert first.getpixel((20, 20)) == final.getpixel((20, 20)) == (255, 0, 0)
         assert first.getpixel((160, 25)) == (255, 255, 255)
@@ -262,6 +275,9 @@ def test_native_termination_follows_decision_and_round_cap(
     for index, previous in enumerate(critiques[:-1], start=1):
         next_painter = transport.await_args_list[2 * index].kwargs["messages"][0]["content"]
         assert previous.model_dump_json() in next_painter
+        next_critic = transport.await_args_list[2 * index + 1].kwargs["messages"]
+        assert "Previous Critic feedback:\n" + previous.model_dump_json() in next_critic[0]["content"]
+        snapshot(next_critic, expected_count=2)
 
 
 @pytest.mark.parametrize(("bad_reply", "message"), [

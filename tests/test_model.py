@@ -22,9 +22,11 @@ def test_factory_uses_runtime_config(config: Config) -> None:
         with patch("src.model.LiteLlm") as constructor:
             assert create_model() is constructor.return_value
     load.assert_called_once_with()
-    constructor.assert_called_once_with(
-        model="openai/offline-model", api_base=config.api_base, api_key=config.api_key
-    )
+    constructor.assert_called_once()
+    options = constructor.call_args.kwargs
+    assert options["model"] == "openai/offline-model"
+    assert options["api_base"] == config.api_base
+    assert options["api_key"] == config.api_key
 
 
 def completion(message: dict, finish_reason: str = "stop") -> ModelResponse:

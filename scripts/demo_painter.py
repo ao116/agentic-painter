@@ -15,7 +15,7 @@ from google.genai import types
 
 from src.canvas import Canvas
 from src.config import Config, load_config
-from src.execution import run_agent
+from src.execution import AgentExecutionError, run_agent
 from src.model import create_model
 from src.painter import create_painter
 
@@ -43,15 +43,11 @@ async def draw_subject(config: Config, subject: str, output: Path) -> int:
     except LlmCallsLimitExceededError:
         print(f"Painter stopped at the ADK limit of {MAX_MODEL_CALLS} model calls.")
         return 1
-    except (TimeoutError, litellm.APIConnectionError, litellm.Timeout):
-        print("Painter could not connect to Lehmus. Check the university network or VPN.")
+    except AgentExecutionError as error:
+        print(str(error))
         return 1
-    except Exception as error:
-        status = getattr(error, "status_code", None)
-        if isinstance(status, int):
-            print(f"Painter request failed (HTTP {status}). Check Lehmus configuration and access.")
-        else:
-            print("Painter invocation failed in ADK.")
+    except Exception:
+        print("Painter invocation failed in ADK.")
         return 1
 
     tool_names = {tool.__name__ for tool in painter.tools}

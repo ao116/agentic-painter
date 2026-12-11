@@ -6,13 +6,13 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal
 
-import litellm
 from google.adk.agents import LoopAgent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.agents.run_config import RunConfig
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 from pydantic import ValidationError
 
@@ -20,7 +20,9 @@ from .canvas import Canvas
 from .config import MAX_ROUNDS
 from .critic import CRITIC_INSTRUCTION, CriticFeedback, create_critic
 from .execution import AgentExecutionError, AgentModelCallLimitExceeded, AgentResult, run_agent
+from .model import model_failure_message
 from .painter import PAINTER_INSTRUCTION, create_painter
+from .vision import create_canvas_vision_callback
 
 SUBJECT = "subject"
 CRITIC_FEEDBACK = "critic_feedback"
@@ -76,7 +78,11 @@ def _painter_instruction(context: ReadonlyContext) -> str:
 
 
 def _critic_instruction(context: ReadonlyContext) -> str:
-    return f"{CRITIC_INSTRUCTION}\nOriginal artwork requirements:\n{context.state[SUBJECT]}"
+    instruction = f"{CRITIC_INSTRUCTION}\nOriginal artwork requirements:\n{context.state[SUBJECT]}"
+    feedback = context.state.get(CRITIC_FEEDBACK)
+    if feedback is not None:
+        instruction += "\nPrevious Critic feedback:\n" + validate_feedback(feedback).model_dump_json()
+    return instruction
 
 
 def _before_painter(callback_context: CallbackContext) -> None:
@@ -123,8 +129,35 @@ def create_workflow(
     critic = create_critic(canvas, model=critic_model)
     critic.instruction = _critic_instruction
     critic.output_key = _PENDING_FEEDBACK
-    critic.before_agent_callback = _before_critic
-    critic.after_agent_callback = _after_critic
+    # Keep immutable request bytes local to this workflow, outside session events.
+    previous_png: bytes | None = None
+    evaluated_png: bytes | None = None
+
+    def begin_evaluation(callback_context: CallbackContext) -> None:
+        nonlocal previous_png, evaluated_png
+        _before_critic(callback_context)
+        evaluated_png = None
+        if callback_context.state.get(CRITIC_FEEDBACK) is None:
+            previous_png = None
+
+    attach_canvas = create_canvas_vision_callback(
+        canvas, previous_snapshot=lambda: previous_png
+    )
+
+    def attach_comparison(callback_context: CallbackContext, llm_request: LlmRequest) -> None:
+        nonlocal evaluated_png
+        attach_canvas(callback_context, llm_request)
+        evaluated_png = llm_request.contents[-1].parts[-1].inline_data.data
+
+    def complete_evaluation(callback_context: CallbackContext) -> None:
+        nonlocal previous_png
+        _after_critic(callback_context)
+        # Promote only after the Critic publishes fresh, validated feedback.
+        previous_png = evaluated_png
+
+    critic.before_agent_callback = begin_evaluation
+    critic.before_model_callback = attach_comparison
+    critic.after_agent_callback = complete_evaluation
     for agent in (painter, critic):
         agent.disallow_transfer_to_parent = True
         agent.disallow_transfer_to_peers = True
@@ -209,14 +242,8 @@ async def run_workflow(
         result.error = "ADK rejected malformed structured Critic feedback."
     except AgentExecutionError as error:
         result.error = str(error)
-    except (TimeoutError, litellm.APIConnectionError, litellm.Timeout):
-        result.error = "Connection to the model endpoint failed or timed out."
     except Exception as error:
-        status = getattr(error, "status_code", None)
-        result.error = (
-            f"Model endpoint request failed (HTTP {status})."
-            if type(status) is int else "Unexpected ADK workflow failure."
-        )
+        result.error = model_failure_message(error) or "Unexpected ADK workflow failure."
     result.duration_seconds = perf_counter() - started
     _summarize_events(result)
     return result

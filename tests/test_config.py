@@ -53,3 +53,29 @@ def test_rejects_missing_or_placeholder_key(
 
     with pytest.raises(ValueError, match="Set LEHMUS_API_KEY to a valid Lehmus API key"):
         load_config(env_file)
+
+
+def test_network_settings_use_environment_precedence(
+    monkeypatch: pytest.MonkeyPatch, env_file: Path
+) -> None:
+    monkeypatch.setenv("LEHMUS_API_KEY", "test-key")
+    monkeypatch.setenv("LEHMUS_CONNECT_TIMEOUT", "7.5")
+    monkeypatch.setenv("LEHMUS_MAX_HTTP_RETRIES", "0")
+    env_file.write_text("LEHMUS_CONNECT_TIMEOUT=8\nLEHMUS_REQUEST_DEADLINE=200\n", encoding="utf-8")
+    network = load_config(env_file).network
+    assert network.connect_timeout == 7.5
+    assert network.max_http_retries == 0
+    assert network.request_deadline == 200
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("READ_TIMEOUT", "nan"), ("POOL_TIMEOUT", "0"), ("REQUEST_DEADLINE", "inf"),
+    ("MAX_HTTP_RETRIES", "-1"), ("MAX_HTTP_RETRIES", "1.5"),
+])
+def test_network_configuration_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, env_file: Path, name: str, value: str
+) -> None:
+    monkeypatch.setenv("LEHMUS_API_KEY", "test-key")
+    monkeypatch.setenv(f"LEHMUS_{name}", value)
+    with pytest.raises(ValueError, match=f"LEHMUS_{name}"):
+        load_config(env_file)

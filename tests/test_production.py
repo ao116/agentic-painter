@@ -244,3 +244,124 @@ def test_existing_workflow_demo_can_save_diagnostic_rounds(tmp_path: Path) -> No
     assert (tmp_path / "diagnostics" / "painter-turn-01.png").read_bytes() == (
         tmp_path / "final.png"
     ).read_bytes()
+
+
+@pytest.mark.parametrize(("stage", "failure", "message", "attempts"), [
+    ("recovery", "connect", None, 1),
+    ("first", "connect", "Could not connect", 3),
+    ("first", "dns", "Could not resolve", 3),
+    ("first", "timeout", "timed out", 3),
+    ("painter", "connect", "Could not connect", 3),
+    ("critic", "connect", "Could not connect", 3),
+    ("critic", "deadline", "including retries", 1),
+    ("first", 401, "HTTP 401", 1),
+    ("first", 403, "HTTP 403", 1),
+    ("first", 429, "HTTP 429", 3),
+    ("first", 500, "HTTP 500", 3),
+    ("first", 503, "HTTP 503", 3),
+    ("first", "no-retries", "Could not connect", 1),
+])
+def test_network_failures_through_production_sdk(
+    tmp_path: Path, capsys, stage: str, failure: str | int, message: str | None, attempts: int
+) -> None:
+    import socket
+    from dataclasses import replace
+
+    import httpx2
+    from openai._base_client import AsyncAPIClient
+
+    config = CONFIG
+    if failure == "deadline":
+        config = replace(config, network=replace(config.network, request_deadline=0.5))
+    if failure == "no-retries":
+        config = replace(config, network=replace(
+            config.network, connect_timeout=7, read_timeout=44, write_timeout=20,
+            pool_timeout=8, max_http_retries=0,
+        ))
+    initial = [draw("first", 10, "#FF0000"), reply("Red square."), critique("continue")]
+    if stage == "recovery":
+        sequence = [draw("first", 10, "#FF0000"), failure, reply("Red square."), critique("stop")]
+    elif stage in {"painter", "critic"}:
+        sequence = [*initial, draw("second", 30, "#0000FF")]
+        if stage == "critic":
+            sequence.append(reply("Blue square."))
+        sequence += [failure] * attempts
+    else:
+        sequence = [failure] * attempts
+    pending = iter(sequence)
+    options = []
+    sleeps = []
+    secret = "Authorization: Bearer " + config.api_key
+
+    async def send(client, request, **kwargs):
+        options.append((request.extensions["timeout"], client.max_retries))
+        response = next(pending)
+        if response == "timeout":
+            raise httpx2.ReadTimeout(secret, request=request)
+        if response == "dns":
+            try:
+                raise socket.gaierror(socket.EAI_NONAME, secret)
+            except socket.gaierror as cause:
+                raise httpx2.ConnectError(secret, request=request) from cause
+        if response in ("connect", "deadline", "no-retries"):
+            raise httpx2.ConnectError(secret, request=request)
+        if isinstance(response, int):
+            return httpx2.Response(response, request=request, json={"error": {"message": secret}})
+        return httpx2.Response(200, request=request, json=response.model_dump())
+
+    async def backoff(_client, **options):
+        sleeps.append(options)
+        if failure == "deadline":
+            await asyncio.Event().wait()
+
+    with (
+        patch("main.load_config", return_value=config),
+        patch("sys.argv", [
+            "main.py", "--subject", "Draw squares", "--output-dir", str(tmp_path),
+            "--no-terminal-image",
+        ]),
+        patch.object(AsyncAPIClient, "_send_request", send),
+        patch.object(AsyncAPIClient, "_sleep_for_retry", backoff),
+    ):
+        status = main.main()
+
+    assert len(options) == len(sequence)
+    network = config.network
+    assert all(value == ({
+        "connect": network.connect_timeout, "read": network.read_timeout,
+        "write": network.write_timeout, "pool": network.pool_timeout,
+    }, network.max_http_retries) for value in options)
+    assert len(sleeps) == (1 if stage == "recovery" or failure == "deadline" else attempts - 1)
+    directory, = tmp_path.iterdir()
+    summary, records = read_run(directory)
+    captured = capsys.readouterr()
+    for path in directory.glob("conversation.*"):
+        assert config.api_key not in path.read_text()
+        assert "Authorization: Bearer" not in path.read_text()
+    assert config.api_key not in (directory / "run_summary.json").read_text()
+    assert config.api_key not in captured.out + captured.err
+    assert records[-1]["termination_reason"] == summary["termination_reason"]
+    if stage == "recovery":
+        assert status == 0 and summary["termination_reason"] == "critic_stop"
+        assert summary["tool_calls"]["total"] == summary["tool_calls"]["successful"] == 1
+        assert not summary["partial_round"]
+    else:
+        assert status == 1 and summary["termination_reason"] == "error"
+        assert message in summary["error"]
+        assert summary["partial_round"]
+        assert not summary["interrupted"]
+        if failure in ("connect", "dns", "no-retries"):
+            assert "HTTP 500" not in summary["error"]
+        assert (directory / "partial.png").exists()
+        if stage == "first":
+            assert summary["completed_rounds"] == 0
+            assert not (directory / "final.png").exists()
+        else:
+            assert summary["completed_rounds"] == 1
+            assert summary["completed_painter_turns"] == (2 if stage == "critic" else 1)
+            assert summary["tool_calls"]["total"] == summary["tool_calls"]["successful"] == 2
+            assert (directory / "final.png").read_bytes() == (directory / "round_001.png").read_bytes()
+            assert not (directory / "round_002.png").exists()
+            with Image.open(directory / "final.png") as final, Image.open(directory / "partial.png") as partial:
+                assert final.getpixel((34, 15)) == (255, 255, 255)
+                assert partial.getpixel((34, 15)) == (0, 0, 255)
