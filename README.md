@@ -125,7 +125,7 @@ The logs omit raw image payloads and model thought parts, and redact configured 
 | House | The Critic returned `stop` at 10/10 after Round 1. ADK started no second Painter turn. |
 | Red sailboat timeout | Round 1 completed at 5/10 with `continue`. The Round 2 Painter timed out, and the run ended as `error` after 502.4 s total. The saved final image matches Round 1 byte-for-byte. The changed partial image, transcripts, and summary were also preserved. |
 
-Visual improvement is not guaranteed. The advanced winter artwork had softer lighting and more layered aurora, but foreground trees obscured the cabin. The same Critic configuration scored the earlier and advanced winter images 6/10 and requested changes in both. See the [experimental record](docs/experiments.md) for the comparison, timeout images, and historical results.
+Visual improvement is not guaranteed. The advanced winter artwork had softer lighting and more layered aurora, but foreground trees obscured the cabin. The same Critic configuration scored the earlier and advanced winter images 6/10 and requested changes in both. See the [production experiment collection](examples/runs/README.md) for all eight runs, including their round images, transcripts, and summaries. The [experimental record](docs/experiments.md) explains the visual comparisons and historical results.
 
 ## Network reliability and failure handling
 

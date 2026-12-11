@@ -1,0 +1,52 @@
+{
+  "run_id": "20261211_130651_draw-a-small-red-sailboat-on-a-blue-lake_8dh16h3m",
+  "subject": "Draw a small red sailboat on a blue lake with a yellow sun and green hills.",
+  "model": "jwwqblcgkizlhxjjbkcp",
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "started_at": "2026-12-11T13:06:51.301678+00:00",
+  "ended_at": "2026-12-11T13:15:13.707707+00:00",
+  "duration_seconds": 502.403,
+  "max_rounds": 3,
+  "max_model_calls": null,
+  "completed_painter_turns": 1,
+  "completed_critic_turns": 1,
+  "completed_rounds": 1,
+  "partial_round": true,
+  "started_turns": [
+    "Painter",
+    "Critic",
+    "Painter"
+  ],
+  "interrupted": false,
+  "critic_rounds": [
+    {
+      "round": 1,
+      "score": 5,
+      "decision": "continue"
+    }
+  ],
+  "tool_calls": {
+    "total": 23,
+    "by_type": {
+      "fill_background": 1,
+      "draw_ellipse": 1,
+      "draw_polygon": 18,
+      "draw_rectangle": 2,
+      "draw_line": 1
+    },
+    "successful": 19,
+    "failed": 4,
+    "unconfirmed": 0
+  },
+  "termination_reason": "error",
+  "error": "The Lehmus request timed out. Check the university VPN or adjust the network timeouts.",
+  "artifact_errors": [],
+  "round_images": [
+    "round_001.png"
+  ],
+  "final_image": "final.png",
+  "partial_image": "partial.png"
+}

@@ -1,0 +1,69 @@
+{
+  "run_id": "20261209_144401_draw-a-sailing-boat-during-sunset-with-r_qmb46yrf",
+  "subject": "Draw a sailing boat during sunset with reflections on the water",
+  "model": "jwwqblcgkizlhxjjbkcp",
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "started_at": "2026-12-09T14:44:01.436662+00:00",
+  "ended_at": "2026-12-09T14:46:58.111785+00:00",
+  "duration_seconds": 176.675,
+  "max_rounds": 3,
+  "max_model_calls": 75,
+  "completed_painter_turns": 4,
+  "completed_critic_turns": 3,
+  "completed_rounds": 1,
+  "partial_round": true,
+  "started_turns": [
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic"
+  ],
+  "interrupted": false,
+  "critic_rounds": [
+    {
+      "round": 1,
+      "score": 6,
+      "decision": "continue"
+    },
+    {
+      "round": 2,
+      "score": 7,
+      "decision": "continue"
+    },
+    {
+      "round": 3,
+      "score": 8,
+      "decision": "continue"
+    }
+  ],
+  "tool_calls": {
+    "total": 29,
+    "by_type": {
+      "draw_gradient": 3,
+      "draw_ellipse": 1,
+      "draw_glow": 3,
+      "draw_polygon": 4,
+      "draw_line": 4,
+      "draw_rectangle": 2,
+      "draw_bezier_curve": 12
+    },
+    "successful": 27,
+    "failed": 2,
+    "unconfirmed": 0
+  },
+  "termination_reason": "error",
+  "error": "ADK ended with an incomplete or out-of-order agent turn.",
+  "artifact_errors": [],
+  "round_images": [
+    "round_001.png",
+    "round_002.png",
+    "round_003.png"
+  ],
+  "final_image": "final.png",
+  "partial_image": "partial.png"
+}

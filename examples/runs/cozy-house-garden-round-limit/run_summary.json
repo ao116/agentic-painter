@@ -1,0 +1,85 @@
+{
+  "run_id": "20261209_202832_draw-a-cozy-house-with-a-red-roof-a-whit_z4fye9on",
+  "subject": "Draw a cozy house with a red roof, a white fence, a colorful flower garden, a winding path and a bright blue sky.",
+  "model": "jwwqblcgkizlhxjjbkcp",
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "started_at": "2026-12-09T20:28:32.901791+00:00",
+  "ended_at": "2026-12-09T20:59:50.069937+00:00",
+  "duration_seconds": 1877.17,
+  "max_rounds": 5,
+  "max_model_calls": 125,
+  "completed_painter_turns": 5,
+  "completed_critic_turns": 5,
+  "completed_rounds": 5,
+  "partial_round": false,
+  "started_turns": [
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic"
+  ],
+  "interrupted": false,
+  "critic_rounds": [
+    {
+      "round": 1,
+      "score": 7,
+      "decision": "continue"
+    },
+    {
+      "round": 2,
+      "score": 6,
+      "decision": "continue"
+    },
+    {
+      "round": 3,
+      "score": 5,
+      "decision": "continue"
+    },
+    {
+      "round": 4,
+      "score": 6,
+      "decision": "continue"
+    },
+    {
+      "round": 5,
+      "score": 7,
+      "decision": "continue"
+    }
+  ],
+  "tool_calls": {
+    "total": 172,
+    "by_type": {
+      "fill_background": 1,
+      "draw_gradient": 1,
+      "draw_rectangle": 66,
+      "draw_polygon": 1,
+      "draw_bezier_curve": 10,
+      "draw_line": 76,
+      "draw_points": 17
+    },
+    "successful": 125,
+    "failed": 47,
+    "unconfirmed": 0
+  },
+  "termination_reason": "max_rounds",
+  "error": null,
+  "artifact_errors": [],
+  "round_images": [
+    "round_001.png",
+    "round_002.png",
+    "round_003.png",
+    "round_004.png",
+    "round_005.png"
+  ],
+  "final_image": "final.png",
+  "partial_image": null
+}

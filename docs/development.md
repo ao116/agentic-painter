@@ -1,6 +1,6 @@
 # Development and standalone demonstrations
 
-For installation and the production CLI, see the [main README](../README.md). Run these commands from the repository root with the virtual environment active. Give live demonstrations a new output path or output directory where supported if you want to retain an earlier result.
+For installation and the production CLI, see the [main README](../README.md). Run these commands from the repository root with the virtual environment active. Generated fixtures under `outputs/` are local. On a fresh checkout, generate the house fixture with `python -m scripts.demo_painter --output outputs/painter_vision/house.png` before using the standalone Critic demo. The winter comparison also requires the earlier generated winter files at their original local paths. Give live demonstrations a new output path or output directory where supported if you want to retain an earlier result.
 
 ## Implementation milestones
 

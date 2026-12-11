@@ -1,0 +1,69 @@
+{
+  "run_id": "20261211_133117_draw-a-red-apple-and-a-yellow-pear-on-a-_yxdys_3t",
+  "subject": "Draw a red apple and a yellow pear on a wooden table with a light blue background and soft shadows.",
+  "model": "jwwqblcgkizlhxjjbkcp",
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "started_at": "2026-12-11T13:31:17.292135+00:00",
+  "ended_at": "2026-12-11T14:09:11.069985+00:00",
+  "duration_seconds": 2273.867,
+  "max_rounds": 5,
+  "max_model_calls": null,
+  "completed_painter_turns": 3,
+  "completed_critic_turns": 3,
+  "completed_rounds": 3,
+  "partial_round": false,
+  "started_turns": [
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic",
+    "Painter",
+    "Critic"
+  ],
+  "interrupted": false,
+  "critic_rounds": [
+    {
+      "round": 1,
+      "score": 7,
+      "decision": "continue"
+    },
+    {
+      "round": 2,
+      "score": 8,
+      "decision": "continue"
+    },
+    {
+      "round": 3,
+      "score": 9,
+      "decision": "stop"
+    }
+  ],
+  "tool_calls": {
+    "total": 188,
+    "by_type": {
+      "fill_background": 2,
+      "draw_rectangle": 77,
+      "draw_gradient": 1,
+      "draw_ellipse": 95,
+      "draw_glow": 8,
+      "draw_line": 4,
+      "draw_polygon": 1
+    },
+    "successful": 188,
+    "failed": 0,
+    "unconfirmed": 0
+  },
+  "termination_reason": "critic_stop",
+  "error": null,
+  "artifact_errors": [],
+  "round_images": [
+    "round_001.png",
+    "round_002.png",
+    "round_003.png"
+  ],
+  "final_image": "final.png",
+  "partial_image": null
+}
