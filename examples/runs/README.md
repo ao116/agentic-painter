@@ -1,6 +1,6 @@
 # Production experiments
 
-This collection includes all six runs in the production output directory and two distinct preliminary production-CLI attempts. Scores and completed-round counts below come from the original summaries. Durations are total run times. Critic scores are subjective and may fall during refinement.
+This collection includes all seven runs in the production output directory and two distinct preliminary production-CLI attempts. Scores and completed-round counts below come from the original summaries. Durations are total run times. Critic scores are subjective and may fall during refinement.
 
 | Experiment and subject | Completed rounds | Critic scores (/10) | Termination | Duration |
 | --- | ---: | --- | --- | ---: |
@@ -12,6 +12,7 @@ This collection includes all six runs in the production output directory and two
 | [apple and pear critic stop](#apple-and-pear-critic-stop) · Draw a red apple and a yellow pear on a wooden table with a light blue background and soft shadows. | 3 | 7, 8, 9 | `critic_stop` | 2273.9 s |
 | [sunset sailboat preliminary first](#sunset-sailboat-preliminary-first) · Draw a sailing boat during sunset with reflections on the water | 1 | 6, 7, 8 | `error` | 176.7 s |
 | [sunset sailboat preliminary second](#sunset-sailboat-preliminary-second) · Draw a sailing boat during sunset with reflections on the water | 2 | 6, 6, 7 | `error` | 178.9 s |
+| [Medieval castle, final live experiment](#medieval-castle-final-experiment) · Draw a medieval stone castle on a rocky cliff above the ocean. | 4 | 4, 5, 7, 5 | `error` · external connectivity loss in Round 5 | 1405.9 s |
 
 ## Files by experiment
 
@@ -68,3 +69,11 @@ Original run ID `20261209_144648_draw-a-sailing-boat-during-sunset-with-r_ubs0l5
 [round_001.png](sunset-sailboat-preliminary-second/round_001.png) · [round_002.png](sunset-sailboat-preliminary-second/round_002.png) · [round_003.png](sunset-sailboat-preliminary-second/round_003.png) · [final.png](sunset-sailboat-preliminary-second/final.png) · [partial.png](sunset-sailboat-preliminary-second/partial.png) · [conversation.md](sunset-sailboat-preliminary-second/conversation.md) · [conversation.jsonl](sunset-sailboat-preliminary-second/conversation.jsonl) · [run_summary.json](sunset-sailboat-preliminary-second/run_summary.json)
 
 This early production-CLI attempt hit the historical turn-counting bug. Its original summary reports fewer completed rounds than the three saved round images and Critic evaluations. The stored count, outputs, and error are preserved. Two lines in the Markdown transcript had trailing spaces removed. The JSONL event log is byte-identical to the original.
+
+### medieval-castle-final-experiment
+
+Original run ID `20261211_142235_draw-a-medieval-stone-castle-standing-on_eanhd8uc`
+
+[round_001.png](medieval-castle-final-experiment/round_001.png) · [round_002.png](medieval-castle-final-experiment/round_002.png) · [round_003.png](medieval-castle-final-experiment/round_003.png) · [round_004.png](medieval-castle-final-experiment/round_004.png) · [final.png](medieval-castle-final-experiment/final.png) · [partial.png](medieval-castle-final-experiment/partial.png) · [conversation.md](medieval-castle-final-experiment/conversation.md) · [conversation.jsonl](medieval-castle-final-experiment/conversation.jsonl) · [run_summary.json](medieval-castle-final-experiment/run_summary.json)
+
+Round 4 is the last evaluated image. Round 5 is a separate partial image. See the [experiment analysis](../../docs/experiments.md#final-live-experiment--medieval-castle) for the network failure and visual progression.

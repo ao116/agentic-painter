@@ -123,9 +123,10 @@ The logs omit raw image payloads and model thought parts, and redact configured 
 | --- | --- |
 | Sunset sailboat | Three completed rounds in 222.6 s. The Critic scored 6, 7, and 8 out of 10 and continued each time. The run reached `max_rounds`, with 45 successful tool calls and one failure. |
 | House | The Critic returned `stop` at 10/10 after Round 1. ADK started no second Painter turn. |
+| Final medieval castle | Four of five rounds completed in about 23 min 26 s. The Critic scored 4, 5, 7, and 5 out of 10. During Round 5 the connection was lost, and the CLI preserved the evaluated artwork, partial canvas, and logs. |
 | Red sailboat timeout | Round 1 completed at 5/10 with `continue`. The Round 2 Painter timed out, and the run ended as `error` after 502.4 s total. The saved final image matches Round 1 byte-for-byte. The changed partial image, transcripts, and summary were also preserved. |
 
-Visual improvement is not guaranteed. The advanced winter artwork had softer lighting and more layered aurora, but foreground trees obscured the cabin. The same Critic configuration scored the earlier and advanced winter images 6/10 and requested changes in both. See the [production experiment collection](examples/runs/README.md) for all eight runs, including their round images, transcripts, and summaries. The [experimental record](docs/experiments.md) explains the visual comparisons and historical results.
+Visual improvement is not guaranteed. The advanced winter artwork had softer lighting and more layered aurora, but foreground trees obscured the cabin. The same Critic configuration scored the earlier and advanced winter images 6/10 and requested changes in both. In the [final castle experiment](docs/experiments.md#final-live-experiment--medieval-castle), the strongest image was Round 3. Round 4 preserved the castle but weakened the cliff and removed visible surf. See the [production experiment collection](examples/runs/README.md) for all nine runs, including their round images, transcripts, and summaries. The [experimental record](docs/experiments.md) explains the visual comparisons and historical results.
 
 ## Network reliability and failure handling
 
