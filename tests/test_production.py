@@ -79,7 +79,7 @@ def test_production_saves_each_exact_evaluated_image_and_logs_actual_events(tmp_
     summary, records = read_run(directory)
     assert summary["termination_reason"] == "critic_stop"
     assert summary["max_rounds"] == 30
-    assert summary["max_model_calls"] == 750
+    assert summary["max_model_calls"] is None
     assert summary["completed_rounds"] == 2
     assert summary["round_images"] == ["round_001.png", "round_002.png"]
     assert summary["tool_calls"] == {
@@ -144,6 +144,7 @@ def test_partial_round_is_separate_and_completed_image_is_preserved(
     directory, = tmp_path.iterdir()
     summary, records = read_run(directory)
     assert summary["termination_reason"] == reason
+    assert summary["max_model_calls"] == (5 if reason == "model_call_limit" else None)
     assert summary["partial_round"] and summary["completed_rounds"] == 1
     assert summary["round_images"] == ["round_001.png"]
     assert summary["partial_image"] == "partial.png"

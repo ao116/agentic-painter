@@ -17,7 +17,6 @@ from src.config import MAX_ROUNDS, Config, load_config
 from src.model import create_model
 from src.workflow import (
     CRITIC_FEEDBACK,
-    MODEL_CALLS_PER_ROUND,
     PAINTER_SUMMARY,
     create_workflow,
     run_workflow,
@@ -113,9 +112,10 @@ async def demonstrate(
     )
     print("Tool types: " + json.dumps(types, sort_keys=True))
     print(f"Termination: {result.termination_reason}.")
+    budget_label = "disabled" if result.max_model_calls is None else str(result.max_model_calls)
     print(f"Completed {result.completed_rounds}/{result.max_rounds} rounds with "
           f"{result.completed_painter_turns} Painter and {result.completed_critic_turns} Critic "
-          f"turns in {result.duration_seconds:.1f} s (model-call budget: {result.max_model_calls}).")
+          f"turns in {result.duration_seconds:.1f} s (model-call budget: {budget_label}).")
     print(f"Partial round: {result.partial_round}.")
     if result.error:
         print(result.error)
@@ -145,7 +145,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subject", default=DEFAULT_SUBJECT)
     parser.add_argument("--max-rounds", type=int, default=5, choices=range(1, MAX_ROUNDS + 1))
-    parser.add_argument("--max-model-calls", type=int, help=f"Defaults to {MODEL_CALLS_PER_ROUND} times --max-rounds.")
+    parser.add_argument(
+        "--max-model-calls", type=int,
+        help="Optional invocation-wide model-call limit (disabled by default).",
+    )
     parser.add_argument("--output", type=Path, default=OUTPUT / "winter.png")
     parser.add_argument("--round-snapshots", action="store_true", help="Save per-turn diagnostic PNGs and critiques.")
     args = parser.parse_args()

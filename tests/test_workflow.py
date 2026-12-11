@@ -168,6 +168,7 @@ def test_model_call_limit_counts_across_agents_and_iterations() -> None:
     with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
         result = asyncio.run(run_workflow(workflow_for(Canvas()), SUBJECT_TEXT, max_model_calls=3))
     assert transport.await_count == 3
+    assert result.max_model_calls == 3
     assert result.termination_reason == "model_call_limit"
     assert result.completed_rounds == 1
     assert result.completed_painter_turns == 2
@@ -175,6 +176,51 @@ def test_model_call_limit_counts_across_agents_and_iterations() -> None:
     assert result.partial_round
     assert result.error and "budget of 3" in result.error
     assert result.latest_feedback == feedback("continue")
+
+
+@pytest.mark.parametrize(("decision", "reason"), [
+    ("stop", "critic_stop"),
+    ("continue", "max_rounds"),
+])
+def test_default_workflow_finishes_tool_heavy_rounds(
+    monkeypatch: pytest.MonkeyPatch, decision: str, reason: str,
+) -> None:
+    monkeypatch.setenv("ADK_MAX_LLM_CALLS", "1")
+    canvas = Canvas()
+    # Fifty-one serial tool exchanges exceed the former two-round budget of 50.
+    tool_replies = [
+        draw(
+            "draw_rectangle",
+            {"x1": x, "y1": 10, "x2": x, "y2": 30, "color": "#FF0000"},
+            f"stripe-{x}",
+        )
+        for x in range(10, 61)
+    ]
+    transport = AsyncMock(side_effect=[
+        *tool_replies,
+        reply("I drew the red rectangle."),
+        reply(feedback("continue").model_dump_json()),
+        draw(
+            "draw_ellipse",
+            {"x1": 145, "y1": 10, "x2": 175, "y2": 40, "color": "#FFFF00"},
+            "sun",
+        ),
+        reply("I added the sun."),
+        reply(feedback(decision).model_dump_json()),
+    ])
+    with patch("google.adk.models.lite_llm.LiteLLMClient.acompletion", transport):
+        result = asyncio.run(run_workflow(workflow_for(canvas, rounds=2), SUBJECT_TEXT))
+
+    assert transport.await_count == 56
+    assert len(result.calls) == len(result.responses) == 52
+    assert all(response.response == {"success": True} for response in result.responses)
+    assert result.succeeded and result.termination_reason == reason
+    assert result.max_model_calls is None
+    assert result.completed_rounds == 2 and not result.partial_round
+    assert result.started_turns == ["Painter", "Critic"] * 2
+    with Image.open(BytesIO(canvas.to_png_bytes())) as image:
+        assert image.getpixel((60, 20)) == (255, 0, 0)
+        assert image.getpixel((160, 25)) == (255, 255, 0)
 
 
 @pytest.mark.parametrize(("rounds", "decisions", "scores", "reason"), [
@@ -202,7 +248,7 @@ def test_native_termination_follows_decision_and_round_cap(
     assert result.succeeded and result.error is None
     assert result.termination_reason == reason
     assert result.max_rounds == rounds
-    assert result.max_model_calls == rounds * 25
+    assert result.max_model_calls is None
     assert result.completed_rounds == len(decisions)
     assert result.completed_painter_turns == result.completed_critic_turns == len(decisions)
     assert result.started_turns == ["Painter", "Critic"] * len(decisions)

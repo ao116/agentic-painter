@@ -26,7 +26,6 @@ SUBJECT = "subject"
 CRITIC_FEEDBACK = "critic_feedback"
 PAINTER_SUMMARY = "painter_summary"
 PAINTER_COMPLETED = "workflow_painter_completed"
-MODEL_CALLS_PER_ROUND = 25
 TURN_STARTED = "workflow_turn_started"
 _PENDING_FEEDBACK = "critic_turn_feedback"
 
@@ -37,7 +36,7 @@ class WorkflowResult(AgentResult):
 
     termination_reason: Literal["critic_stop", "max_rounds", "model_call_limit", "error"] = "error"
     max_rounds: int = 0
-    max_model_calls: int = 0
+    max_model_calls: int | None = None
     started_turns: list[str] = field(default_factory=list)
     completed_painter_turns: int = 0
     completed_critic_turns: int = 0
@@ -183,17 +182,17 @@ async def run_workflow(
     rounds = workflow.max_iterations
     if type(rounds) is not int or not 1 <= rounds <= MAX_ROUNDS:
         raise ValueError(f"max_iterations must be an integer from 1 to {MAX_ROUNDS}.")
-    budget = rounds * MODEL_CALLS_PER_ROUND if max_model_calls is None else max_model_calls
-    if type(budget) is not int or budget < 1:
+    if max_model_calls is not None and (type(max_model_calls) is not int or max_model_calls < 1):
         raise ValueError("max_model_calls must be a positive integer.")
 
-    result = WorkflowResult(max_rounds=rounds, max_model_calls=budget)
+    result = WorkflowResult(max_rounds=rounds, max_model_calls=max_model_calls)
     started = perf_counter()
     try:
         await run_agent(
             workflow,
             types.Content(role="user", parts=[types.Part.from_text(text=subject)]),
-            run_config=RunConfig(max_llm_calls=budget),
+            # Zero disables ADK enforcement and bypasses its environment-derived default.
+            run_config=RunConfig(max_llm_calls=0 if max_model_calls is None else max_model_calls),
             initial_state={SUBJECT: subject, CRITIC_FEEDBACK: None, PAINTER_SUMMARY: ""},
             result=result,
             on_event=on_event,
@@ -205,7 +204,7 @@ async def run_workflow(
         result.error = "Drawing interrupted."
     except AgentModelCallLimitExceeded:
         result.termination_reason = "model_call_limit"
-        result.error = f"ADK exhausted the invocation-wide budget of {budget} model calls."
+        result.error = f"ADK exhausted the invocation-wide budget of {max_model_calls} model calls."
     except ValidationError:
         result.error = "ADK rejected malformed structured Critic feedback."
     except AgentExecutionError as error:

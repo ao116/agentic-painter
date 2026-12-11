@@ -29,12 +29,11 @@ async def draw_request(config: Config, subject: str, args: argparse.Namespace) -
     from src.run_artifacts import RunArtifacts, utc_now
     from src.terminal_renderer import display_png
     from src.workflow import (
-        CRITIC_FEEDBACK, MODEL_CALLS_PER_ROUND, TURN_STARTED, WorkflowResult,
+        CRITIC_FEEDBACK, TURN_STARTED, WorkflowResult,
         create_workflow, run_workflow, validate_feedback,
     )
 
     canvas = Canvas()
-    max_calls = args.max_model_calls or args.max_rounds * MODEL_CALLS_PER_ROUND
     secrets = (config.api_key, config.api_base)
     artifacts = RunArtifacts(args.output_dir, redact_text(subject, secrets))
     log = ConversationLogger(artifacts.directory, secrets=secrets)
@@ -85,10 +84,10 @@ async def draw_request(config: Config, subject: str, args: argparse.Namespace) -
         )
         critic = workflow.sub_agents[1]
         critic.before_model_callback = [*critic.canonical_before_model_callbacks, evaluated_image]
-        result = await run_workflow(workflow, subject, max_model_calls=max_calls, on_event=observe)
+        result = await run_workflow(workflow, subject, max_model_calls=args.max_model_calls, on_event=observe)
     except Exception:
         result = WorkflowResult(
-            max_rounds=args.max_rounds, max_model_calls=max_calls, error="Could not start the drawing workflow."
+            max_rounds=args.max_rounds, max_model_calls=args.max_model_calls, error="Could not start the drawing workflow."
         )
 
     artifact_errors = []
@@ -157,7 +156,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subject")
     parser.add_argument("--max-rounds", type=positive_int, default=MAX_ROUNDS)
-    parser.add_argument("--max-model-calls", type=positive_int)
+    parser.add_argument(
+        "--max-model-calls", type=positive_int,
+        help="Optional invocation-wide model-call limit (disabled by default).",
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--terminal-width", type=positive_int, default=60)
     parser.add_argument("--no-terminal-image", action="store_true")

@@ -65,7 +65,7 @@ The live Lehmus smoke tests passed through ADK and LiteLLM.
 | `draw_polygon(points, color)` | Fills a polygon from a list of at least three `[x, y]` vertices. |
 | `fill_background(color)` | Overwrites all pixels. Typically used to initialize a scene. |
 
-A geometric operation can paint many pixels per call, reducing tool calls and argument size compared with setting pixels one at a time. Each canvas owns one image throughout its lifetime. In future Painter–Critic rounds, that persistence will let the Painter revise the same artwork after receiving feedback. Use `save_png(path)` for a file snapshot or `to_png_bytes()` for an in-memory PNG.
+A geometric operation can paint many pixels per call, reducing tool calls and argument size compared with setting pixels one at a time. Each canvas owns one image throughout its lifetime. Across Painter–Critic rounds, that persistence lets the Painter revise the same artwork after receiving feedback. Use `save_png(path)` for a file snapshot or `to_png_bytes()` for an in-memory PNG.
 
 Run the deterministic demonstration and the offline tests from the project root:
 
@@ -154,13 +154,13 @@ One `Runner.run_async` invocation runs the native `LoopAgent` in a fresh `InMemo
 
 The Critic's `before_agent_callback` clears the staging slot each turn. The Runner commits the structured output event before ADK invokes `after_agent_callback`. That callback validates the fresh staged feedback and writes it to `critic_feedback`. ADK 2.14.1 emits a lifecycle event for this state change. If the decision is `stop`, the callback sets `CallbackContext.actions.escalate` on that same event. The Runner persists the feedback, and `LoopAgent` exits before starting another Painter. A `continue` decision leaves the loop running, and the Painter receives the latest validated feedback plus the original subject and canvas. The numerical score plays no part in termination.
 
-The production factory defaults to 30 rounds. `LoopAgent.max_iterations` accepts a caller-selected integer from 1 to 30 through the factory. A completed round contains one completed Painter turn and one completed Critic turn. A turn can involve multiple model calls, and one model response can request multiple drawing tool calls. The default `RunConfig.max_llm_calls` budget is 25 times the configured round limit. The budget applies once across the entire Runner invocation. Override it with a positive integer using `--max-model-calls`. A partial round is a round that started without both agents completing.
+The production factory defaults to 30 rounds. `LoopAgent.max_iterations` accepts a caller-selected integer from 1 to 30 through the factory. A completed round contains one completed Painter turn and one completed Critic turn. A turn can involve multiple model calls, and one model response can request multiple drawing tool calls. A normal run completes when the Critic chooses `stop` or ADK reaches the configured round limit. The workflow explicitly sets ADK's `RunConfig.max_llm_calls` to `0` by default, which disables call-limit enforcement. Pass a positive `--max-model-calls` value to enable an optional safeguard shared by both agents across the invocation. This safeguard can interrupt a round before the Critic evaluates it. A partial round is a round that started without both agents completing.
 
 | Termination reason | Meaning |
 | --- | --- |
 | `critic_stop` | ADK received a validated Critic stop event. This takes precedence over reaching the round limit on the same turn. |
 | `max_rounds` | ADK completed all allowed rounds and the last Critic decision was continue. |
-| `model_call_limit` | The invocation exhausted the model-call budget. The report retains completed rounds and identifies a partial round. |
+| `model_call_limit` | The invocation exhausted an explicitly enabled model-call budget. The report retains completed rounds and identifies a partial round. |
 | `error` | Structured feedback was invalid or missing, or execution failed for another reason. The report preserves the last completed critique when available. |
 
 The demo defaults to five rounds. To reproduce the live experiments with local Lehmus credentials and network access, run:
@@ -173,7 +173,7 @@ python -m pytest -q
 
 The demo prints execution order, completed rounds, summaries, structured critiques, termination reason, tool outcomes, and duration. It saves the canvas and may save a first-round diagnostic image in a separate `diagnostics/` subdirectory. The production entry point now saves every evaluated round and records the observable conversation.
 
-The offline suite passed 79 tests. Mocked ADK runs cover first-round approval, approval after refinement, a stop on the final round, continued refinement at both a 3-round and 30-round cap, independence from score, invalid or missing feedback, model-call budget exhaustion, and independent workflow state. ADK 2.14.1 emits a `LoopAgent` deprecation warning in favor of Workflow. The pinned release supports the verified lifecycle and escalation behavior.
+Mocked ADK runs cover tool-heavy rounds beyond the former default model-call budget, first-round approval, approval after refinement, a stop on the final round, continued refinement at both a 3-round and 30-round cap, independence from score, invalid or missing feedback, opt-in model-call budget exhaustion, and independent workflow state. ADK 2.14.1 emits a `LoopAgent` deprecation warning in favor of Workflow. The pinned release supports the verified lifecycle and escalation behavior.
 
 ### Live termination verification
 
@@ -247,7 +247,7 @@ For a single request:
 | --- | --- |
 | `--subject` | Run one nonempty drawing request and exit. Omitting it opens the prompt. |
 | `--max-rounds` | Integer upper bound from 1 to 30. Defaults to 30. The Critic can end the run earlier. |
-| `--max-model-calls` | Positive invocation-wide budget. Defaults to 25 times the round limit. |
+| `--max-model-calls` | Optional positive invocation-wide limit. Disabled by default. |
 | `--output-dir` | Directory in which to create unique run subdirectories. Defaults to `outputs/runs/`. |
 | `--terminal-width` | Maximum image width in terminal columns. Defaults to 60. |
 | `--no-terminal-image` | Show saved image paths in place of ANSI artwork. |
@@ -276,9 +276,9 @@ outputs/runs/<unique-run-id>/
 
 Production uses one existing ADK `Runner.run_async` invocation per request. A Painter `after_agent_callback` marks the completed turn. Intermediate text can update `output_key` during tool execution, so it remains in the transcript as a message. The Critic's before-model callback captures the exact inline canvas PNG. The validated feedback event saves that PNG once for the completed round, including an escalated stop round. `final.png` is the latest evaluated round even when a later turn fails. `partial.png` is written only when a round started and did not complete. A run with no evaluated round has no `final.png`.
 
-The app records the exact submitted text before starting ADK and appends JSONL records for observable events as they arrive. Records include agent identity, round, turn boundaries, visible messages, tool arguments and responses, Critic feedback, image references, and the termination outcome. Entries for unanswered calls identify them as unconfirmed. Image bytes, model thought parts, credentials, and authorization headers are excluded. The transcript can be regenerated with `src.conversation_logger.render_markdown(source, destination)`. The run summary contains round and tool totals, scores and decisions, the model and canvas information, duration, termination, errors, and relative artifact paths. Failed batch runs return a nonzero exit status.
+The app records the exact submitted text before starting ADK and appends JSONL records for observable events as they arrive. Records include agent identity, round, turn boundaries, visible messages, tool arguments and responses, Critic feedback, image references, and the termination outcome. Entries for unanswered calls identify them as unconfirmed. Image bytes, model thought parts, credentials, and authorization headers are excluded. The transcript can be regenerated with `src.conversation_logger.render_markdown(source, destination)`. The run summary records a disabled model-call limit as `null`. It also contains round and tool totals, scores and decisions, the model and canvas information, duration, termination, errors, and relative artifact paths. Failed batch runs return a nonzero exit status.
 
-The offline suite passed 121 tests, including actual mocked ADK tool events, pixel-exact evaluated round artifacts, early stops, partial runs, interrupted runs, artifact failure handling, multiple interactive requests, and ANSI layout.
+The offline suite covers actual mocked ADK tool events, pixel-exact evaluated round artifacts, early stops, partial runs, interrupted runs, artifact failure handling, multiple interactive requests, and ANSI layout.
 
 ### Live production verification
 
