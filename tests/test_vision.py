@@ -15,7 +15,7 @@ from PIL import Image
 from src.canvas import Canvas
 from src.execution import run_agent
 from src.painter import create_painter
-from src.vision import CANVAS_LABEL, create_canvas_vision_callback
+from src.vision import CANVAS_LABEL, GRID_LABEL, create_canvas_vision_callback, render_coordinate_grid
 
 
 def test_callback_replaces_its_snapshot_without_mutating_history() -> None:
@@ -122,7 +122,11 @@ def test_painter_sends_fresh_png_after_tool_exchange_without_storing_it() -> Non
         (second, canvas.to_png_bytes(), (0, 255, 0)),
     ):
         assert sum(isinstance(message["content"], list) for message in messages) == 1
-        label, attachment = messages[-1]["content"]
+        grid_label, grid_attachment, label, attachment = messages[-1]["content"]
+        assert grid_label["text"] == GRID_LABEL
+        grid_prefix, grid_encoded = grid_attachment["image_url"]["url"].split(",", 1)
+        assert grid_prefix == "data:image/png;base64"
+        assert base64.b64decode(grid_encoded, validate=True) == render_coordinate_grid(png)
         assert label["text"] == CANVAS_LABEL
         prefix, encoded = attachment["image_url"]["url"].split(",", 1)
         assert prefix == "data:image/png;base64"
@@ -132,4 +136,26 @@ def test_painter_sends_fresh_png_after_tool_exchange_without_storing_it() -> Non
 
     parts = [part for event in session.events if event.content for part in event.content.parts]
     assert any(part.function_response for part in parts)
-    assert all(not part.inline_data and part.text != CANVAS_LABEL for part in parts)
+    assert all(not part.inline_data and part.text not in (CANVAS_LABEL, GRID_LABEL) for part in parts)
+
+
+
+def test_coordinate_grid_draws_guides_and_labels_on_a_separate_image() -> None:
+    canvas = Canvas()
+    canvas.fill_background("#AA3366")
+    before = canvas.to_png_bytes()
+    with Image.open(BytesIO(render_coordinate_grid(before))) as reference:
+        assert (reference.format, reference.mode, reference.size) == ("PNG", "RGB", (260, 260))
+        assert reference.getpixel((40, 40)) == (170, 51, 102)
+        for coordinate in range(25, 199, 25):
+            assert reference.getpixel((30 + coordinate, 40)) != (170, 51, 102)
+            assert reference.getpixel((40, 30 + coordinate)) != (170, 51, 102)
+        for coordinate in (0, 199):
+            assert reference.getpixel((30 + coordinate, 40)) == (0, 136, 168)
+            assert reference.getpixel((40, 30 + coordinate)) == (0, 136, 168)
+        for coordinate in (*range(0, 199, 25), 199):
+            x_label = reference.crop((20 + coordinate, 13, 41 + coordinate, 27))
+            y_label = reference.crop((5, 24 + coordinate, 26, 37 + coordinate))
+            assert x_label.getextrema()[0][0] < 100
+            assert y_label.getextrema()[0][0] < 100
+    assert canvas.to_png_bytes() == before

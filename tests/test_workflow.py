@@ -123,11 +123,11 @@ def test_two_rounds_use_state_feedback_and_persist_canvas() -> None:
     assert "no previous Critic feedback" in messages[0][0]["content"]
     assert first_critique.model_dump_json() in messages[3][0]["content"]
     assert not calls[2]["tools"] and not calls[5]["tools"]
-    assert snapshot(messages[0]) == blank
-    first_png = snapshot(messages[1])
+    assert snapshot(messages[0], expected_count=2) == blank
+    first_png = snapshot(messages[1], expected_count=2)
     assert first_png != blank
-    assert first_png == snapshot(messages[2]) == snapshot(messages[3])
-    final_png = snapshot(messages[4])
+    assert first_png == snapshot(messages[2]) == snapshot(messages[3], expected_count=2)
+    final_png = snapshot(messages[4], expected_count=2)
     assert final_png != first_png
     assert final_png == snapshot(messages[5], expected_count=2) == canvas.to_png_bytes()
     first_critic_parts = messages[2][-1]["content"]
@@ -324,5 +324,5 @@ def test_independent_invocations_isolate_feedback_termination_and_canvas() -> No
     assert first_run.state[CRITIC_FEEDBACK]["decision"] == "stop"
     assert second_run.state[CRITIC_FEEDBACK]["decision"] == "continue"
     assert "no previous Critic feedback" in transport.await_args_list[3].kwargs["messages"][0]["content"]
-    assert snapshot(transport.await_args_list[3].kwargs["messages"]) == second.to_png_bytes()
+    assert snapshot(transport.await_args_list[3].kwargs["messages"], expected_count=2) == second.to_png_bytes()
     assert second.to_png_bytes() == Canvas().to_png_bytes() != first.to_png_bytes()
